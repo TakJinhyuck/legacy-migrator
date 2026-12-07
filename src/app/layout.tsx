@@ -6,6 +6,7 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'legacy-migrator — 레거시 전환 분석기',
   description: 'Java 1.6 + Oracle + MyBatis 3.0 → Spring Boot + MySQL 전환 설계 분석기 (로컬 전용)',
+  icons: { icon: '/favicon.svg' },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

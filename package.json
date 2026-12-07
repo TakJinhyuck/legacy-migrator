@@ -12,7 +12,10 @@
     "start": "next start -H 127.0.0.1 -p 3456",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"tests/**/*.test.ts\"",
-    "scan": "tsx scripts/scan-cli.ts"
+    "scan": "tsx scripts/scan-cli.ts",
+    "dist:portable": "tsx scripts/build-portable.ts",
+    "dist:verify": "tsx scripts/verify-dist.ts",
+    "dist:smoke": "tsx scripts/smoke-portable.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
