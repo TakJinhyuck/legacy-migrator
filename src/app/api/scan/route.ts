@@ -3,6 +3,7 @@ import { toDashboardData } from '@/lib/analyzer/dashboard';
 import { PathInputError, resolveScanRoot } from '@/lib/paths';
 import { scanProject, ScanError } from '@/lib/scanner';
 import { loadLatestScan, saveScan } from '@/lib/store/scanStore';
+import { guardMutation } from '../_guard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,6 +16,8 @@ export async function GET() {
 
 /** 스캔 실행: { root: string } */
 export async function POST(req: Request) {
+  const blocked = guardMutation(req);
+  if (blocked) return blocked;
   let body: { root?: string } = {};
   try {
     body = await req.json();

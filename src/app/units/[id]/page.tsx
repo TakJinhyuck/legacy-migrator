@@ -5,6 +5,7 @@ import { DifficultyBadge, RecommendationBadge, Tag } from '@/components/Badges';
 import { ChainTree } from '@/components/ChainTree';
 import { CodeView } from '@/components/CodeView';
 import { buildFactsMarkdown, collectContextFiles } from '@/lib/analyzer/promptBuilder';
+import { loadReport, missingSections } from '@/lib/analyzer/reportStore';
 import { collectJavaKeys, findUnit } from '@/lib/analyzer/units';
 import { loadScannerConfig } from '@/lib/scanner/config';
 import { buildFunctionMatchers } from '@/lib/scanner/sql';
@@ -40,6 +41,7 @@ export default async function UnitPage({ params }: { params: Promise<{ id: strin
   if (!unit) notFound();
 
   const files = await collectContextFiles(scan, unit);
+  const cached = await loadReport(unitId);
   const facts = buildFactsMarkdown(scan, unit);
   const javaKeys = unit.api ? collectJavaKeys(scan, unit.chain) : null;
   const matchers = buildFunctionMatchers(cfg);
@@ -248,7 +250,12 @@ export default async function UnitPage({ params }: { params: Promise<{ id: strin
         {/* 우측: 전환 분석 */}
         <div className="min-w-0">
           <div className="xl:sticky xl:top-20">
-            <AnalysisPanel facts={facts} files={files} />
+            <AnalysisPanel
+              unitId={unitId}
+              facts={facts}
+              files={files}
+              initialReport={cached ? { markdown: cached.markdown, updatedAt: cached.updatedAt, missing: missingSections(cached.markdown) } : null}
+            />
           </div>
         </div>
       </div>
