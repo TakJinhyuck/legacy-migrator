@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Read(./.env.*)",
+      "Read(./workspace/**)",
+      "Edit(./.env)",
+      "Edit(./.env.local)",
+      "Edit(./workspace/**)",
+      "Grep(./workspace/**)",
+      "Glob(./workspace/**)",
+      "Bash(cat .env*)",
+      "Bash(cat ./workspace/*)"
+    ]
+  }
+}

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.acme.shop.dao.ProductMapper">
+
+    <resultMap id="productMap" type="hashmap">
+        <id     column="PRODUCT_ID" property="productId"/>
+        <result column="PRODUCT_NM" property="productNm"/>
+        <result column="CATEGORY_NM" property="categoryNm"/>
+        <result column="SALE_PRICE" property="salePrice"/>
+    </resultMap>
+
+    <select id="selectProductList" parameterType="hashmap" resultMap="productMap">
+        SELECT P.PRODUCT_ID,
+               P.PRODUCT_NM,
+               C.CATEGORY_NM,
+               FC_GET_PRICE(P.PRODUCT_ID, NULL) AS SALE_PRICE,
+               <include refid="common.code.auditColumns"/>
+          FROM TB_PRODUCT P
+          LEFT OUTER JOIN TB_CATEGORY C ON C.CATEGORY_ID = P.CATEGORY_ID
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND P.PRODUCT_NM LIKE '%' || #{keyword} || '%'
+            </if>
+            <if test="categoryId != null">
+                AND P.CATEGORY_ID = #{categoryId}
+            </if>
+            <if test="minPrice != null">
+                AND P.BASE_PRICE &gt;= #{minPrice}
+            </if>
+            <if test="maxPrice != null">
+                AND P.BASE_PRICE &lt;= #{maxPrice}
+            </if>
+            <if test="useYn != null">
+                AND P.USE_YN = #{useYn}
+            </if>
+        </where>
+         ORDER BY P.PRODUCT_NM
+    </select>
+
+    <select id="selectCategoryTree" parameterType="hashmap" resultType="hashmap">
+        SELECT CATEGORY_ID,
+               PARENT_ID,
+               LEVEL AS DEPTH,
+               SYS_CONNECT_BY_PATH(CATEGORY_NM, ' > ') AS FULL_PATH,
+               FC_GET_CODE_NM('CATEGORY_TYPE', CATEGORY_TYPE) AS CATEGORY_TYPE_NM
+          FROM TB_CATEGORY
+         START WITH CATEGORY_ID = #{rootId}
+       CONNECT BY PRIOR CATEGORY_ID = PARENT_ID
+         ORDER SIBLINGS BY SORT_SEQ
+    </select>
+
+    <update id="updateStockSync" parameterType="hashmap">
+        UPDATE TB_PRODUCT P
+           SET P.STOCK_QTY = fc_calc_stock(P.PRODUCT_ID, SYSDATE),
+               P.UPD_DT = SYSDATE
+         WHERE P.PRODUCT_ID IN
+        <foreach collection="productIds" item="pid" open="(" separator="," close=")">
+            #{pid}
+        </foreach>
+    </update>
+
+    <delete id="deleteProduct" parameterType="string">
+        DELETE FROM TB_PRODUCT
+         WHERE PRODUCT_ID = #{productId}
+    </delete>
+</mapper>

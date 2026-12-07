@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="order">
+
+    <resultMap id="orderResultMap" type="com.acme.shop.vo.OrderVO">
+        <id     column="ORDER_NO"  property="orderNo"/>
+        <result column="CUST_ID"   property="custId"/>
+        <result column="ORDER_DT"  property="orderDate"/>
+        <result column="TOTAL_AMT" property="totalAmt"/>
+        <result column="STATUS_CD" property="statusCd"/>
+        <result column="STATUS_NM" property="statusNm"/>
+    </resultMap>
+
+    <sql id="orderColumns">
+        O.ORDER_NO,
+        O.CUST_ID,
+        TO_CHAR(O.ORDER_DT, 'YYYY-MM-DD') AS ORDER_DT,
+        O.STATUS_CD,
+        FC_GET_CODE_NM('ORDER_STATUS', O.STATUS_CD) AS STATUS_NM
+    </sql>
+
+    <!-- 주문 목록: 아래 FC_COMMENTED_OUT(x) 는 주석이므로 탐지 제외 -->
+    <select id="selectOrderList" parameterType="hashmap" resultType="hashmap">
+        SELECT *
+          FROM (
+                SELECT /*+ INDEX(O IDX_ORDER_01) */
+                       ROWNUM AS RNUM, A.*
+                  FROM (
+                        SELECT <include refid="orderColumns"/>,
+                               NVL(C.CUST_NM, '미등록') AS CUST_NM,
+                               FC_GET_PRICE(O.ORDER_NO, O.CUST_ID) AS TOTAL_AMT
+                          FROM TB_ORDER O, TB_CUSTOMER C
+                         WHERE O.CUST_ID = C.CUST_ID(+)
+                        <if test="custId != null and custId != ''">
+                           AND O.CUST_ID = #{custId}
+                        </if>
+                        <if test="startDate != null">
+                           AND O.ORDER_DT &gt;= TO_DATE(#{startDate}, 'YYYYMMDD')
+                        </if>
+                        <if test="statusList != null">
+                           AND O.STATUS_CD IN
+                           <foreach collection="statusList" item="st" open="(" separator="," close=")">
+                               #{st}
+                           </foreach>
+                        </if>
+                        <choose>
+                            <when test="sortColumn != null">
+                                ORDER BY ${sortColumn}
+                            </when>
+                            <otherwise>
+                                ORDER BY O.ORDER_DT DESC
+                            </otherwise>
+                        </choose>
+                       ) A
+                 WHERE ROWNUM &lt;= #{pageNo} * 10
+               )
+         WHERE RNUM &gt; (#{pageNo} - 1) * 10
+    </select>
+
+    <select id="selectOrderDetail" parameterType="string" resultMap="orderResultMap">
+        SELECT <include refid="orderColumns"/>,
+               DECODE(O.STATUS_CD, '10', '접수', '20', '배송중', '기타') AS STATUS_TXT,
+               SHOP.FC_CALC_FEE(O.TOTAL_AMT, O.PAY_TYPE) AS FEE_AMT,
+               FC_GET_PRICE(O.ORDER_NO, O.CUST_ID) AS TOTAL_AMT
+          FROM TB_ORDER O
+         WHERE O.ORDER_NO = #{orderNo}
+    </select>
+
+    <select id="selectOrderItems" parameterType="string" resultType="com.acme.shop.vo.OrderItemVO">
+        SELECT ITEM_SEQ    AS itemSeq,
+               PRODUCT_ID  AS productId,
+               QTY         AS qty,
+               NVL2(DISCOUNT_AMT, 'Y', 'N') AS discountYn
+          FROM TB_ORDER_ITEM
+         WHERE ORDER_NO = #{orderNo}
+           AND NVL(MEMO, '-') &lt;&gt; 'FC_IN_STRING(1)'  -- FC_LINE_COMMENT(1)
+         ORDER BY ITEM_SEQ
+    </select>
+
+    <insert id="insertOrder" parameterType="com.acme.shop.vo.OrderVO">
+        <selectKey keyProperty="orderNo" resultType="string" order="BEFORE">
+            SELECT 'O' || LPAD(SEQ_ORDER.NEXTVAL, 9, '0') FROM DUAL
+        </selectKey>
+        INSERT INTO TB_ORDER (ORDER_NO, CUST_ID, ORDER_DT, TOTAL_AMT, STATUS_CD, REG_DT)
+        VALUES (#{orderNo}, #{custId}, SYSDATE, fc_get_price(#{orderNo}, #{custId}), '10', SYSDATE)
+    </insert>
+
+    <insert id="insertOrderItem" parameterType="com.acme.shop.vo.OrderItemVO">
+        INSERT INTO TB_ORDER_ITEM (ORDER_NO, ITEM_SEQ, PRODUCT_ID, QTY)
+        VALUES (#{orderNo}, #{itemSeq}, #{productId}, #{qty})
+    </insert>
+
+    <update id="mergeOrderSummary" parameterType="com.acme.shop.vo.OrderVO">
+        MERGE INTO TB_ORDER_SUMMARY S
+        USING (SELECT #{custId} AS CUST_ID FROM DUAL) T
+           ON (S.CUST_ID = T.CUST_ID)
+         WHEN MATCHED THEN
+              UPDATE SET S.ORDER_CNT = S.ORDER_CNT + 1,
+                         S.LAST_ORDER_DT = SYSDATE
+         WHEN NOT MATCHED THEN
+              INSERT (CUST_ID, ORDER_CNT, LAST_ORDER_DT)
+              VALUES (T.CUST_ID, 1, SYSDATE)
+    </update>
+
+    <select id="callSettleProc" statementType="CALLABLE" parameterType="hashmap">
+        { CALL PKG_SETTLE.PR_MONTHLY_SETTLE(
+              #{settleMonth, mode=IN, jdbcType=VARCHAR},
+              #{outResultCode, mode=OUT, jdbcType=VARCHAR}
+        ) }
+    </select>
+
+    <!-- 어떤 Java 코드에서도 호출하지 않는 쿼리 (미연결 SQL 단위) -->
+    <select id="selectMonthlyStats" parameterType="hashmap" resultType="hashmap">
+        SELECT TO_CHAR(ORDER_DT, 'YYYYMM') AS YM,
+               COUNT(*) AS CNT,
+               LISTAGG(STATUS_CD, ',') WITHIN GROUP (ORDER BY STATUS_CD) AS STATUS_LIST
+          FROM TB_ORDER
+         WHERE ORDER_DT &gt;= ADD_MONTHS(TRUNC(SYSDATE, 'MM'), -12)
+         GROUP BY TO_CHAR(ORDER_DT, 'YYYYMM')
+    </select>
+</mapper>

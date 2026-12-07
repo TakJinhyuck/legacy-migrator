@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE sqlMap PUBLIC "-//ibatis.apache.org//DTD SQL Map 2.0//EN" "http://ibatis.apache.org/dtd/sql-map-2.dtd">
+<!-- iBatis 2.x 파일: MyBatis 3.0 스캐너 대상에서 제외되어야 한다 -->
+<sqlMap namespace="board">
+    <select id="selectBoardList" resultClass="hashmap">
+        SELECT BOARD_ID, FC_GET_CODE_NM('BOARD', BOARD_TYPE) AS TYPE_NM FROM TB_BOARD
+    </select>
+</sqlMap>
