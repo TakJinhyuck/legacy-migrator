@@ -3,10 +3,11 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getWorkspaceDir } from '../paths';
 import type { ScanResult } from '../scanner/types';
+import { writeJsonAtomic } from './json';
 
 export function scansDir(workspaceDir: string = getWorkspaceDir()): string {
   return path.join(workspaceDir, 'scans');
@@ -17,13 +18,6 @@ export function scanCacheFile(root: string, workspaceDir?: string): string {
   return path.join(scansDir(workspaceDir), `${hash}.json`);
 }
 
-/** 원자적 쓰기: 임시 파일에 쓴 뒤 rename */
-export async function writeJsonAtomic(file: string, data: unknown, mode?: number): Promise<void> {
-  await mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode });
-  await rename(tmp, file);
-}
 
 interface LatestPointer {
   root: string;
