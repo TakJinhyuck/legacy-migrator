@@ -18,7 +18,19 @@ npm run build      # Next.js standalone 빌드
 |---|---|---|
 | Phase 1 | 정적 분석기 MVP (Java 1.6 / MyBatis 3.0 / `FC_*` / Oracle 문법), 대시보드·상세 화면, 프롬프트 복사 | ✅ |
 | Phase 2 | 개인 MCP 설정 · 토큰 가드 · AI 전환 설계서 생성 (mock/live, 연결 테스트, 사용량 원장, 캐시) | ✅ |
-| Phase 3 | 무설치 포터블 배포 패키지 | ⏳ |
+| Phase 3 | 무설치 포터블 배포 패키지 (`npm run dist:portable`, 실행.bat/실행.command, 비밀값 미포함 검증) | ✅ |
+
+## 포터블 배포판 만들기
+
+```bash
+npm run dist:portable   # 빌드 → dist/legacy-migrator/ 생성 → 비밀값 미포함 자동 검증 (실패 시 출력 폴더 삭제)
+npm run dist:verify     # 만들어 둔 배포판을 다시 검증
+npm run dist:smoke      # 배포판을 임시 폴더로 복사해 실제 기동·포트 충돌·데이터 분리까지 확인
+```
+
+- 배포 폴더에는 standalone 서버 + `.next/static` + `public` + `fixtures/sample-legacy` + `mcp.config.json`/`scanner.config.json` + `실행.bat`/`실행.command`/`launcher.cjs` + `README-배포가이드.md` 만 들어갑니다.
+- 선택: `runtime/` 폴더에 포터블 Node(`node.exe` 또는 `node`)를 넣으면 Node 미설치 PC 에서도 실행됩니다.
+- 검증기는 `.env*`, `settings.json`, `usage.json`, `workspace/`, 원본 소스, 빌드 PC 사용자의 실제 토큰 값, 고정된 Bearer/헤더 값이 있으면 빌드를 실패시킵니다.
 
 ## 구조
 
@@ -32,6 +44,7 @@ src/lib/            Next.js 비의존 순수 모듈 (npm test 로 직접 검증)
   mcp/              mcp.config.json 로더 · Streamable HTTP 라이브 클라이언트 · Mock · 한국어 오류 진단
   llm.ts            none / mcp(mock|live) / ollama 분기, 연결 테스트
   security/         로컬 API 보호 (Host/Origin 검사: CSRF·DNS 리바인딩 방어)
+scripts/            build-portable.ts · verify-dist.ts · smoke-portable.ts · portable/(launcher.cjs, 실행.bat, 실행.command, 가이드, 검증기)
 src/app/            / (대시보드), /units/[id] (상세), /settings, /api/scan
 fixtures/sample-legacy/   가상 레거시 샘플 (실제 사내 소스 아님)
 ```
