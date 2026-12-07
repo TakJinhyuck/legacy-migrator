@@ -1,0 +1,15 @@
+{
+  "defaultUrl": "https://mcp.example.internal/mcp",
+  "headers": {
+    "Authorization": "Bearer ${MCP_TOKEN}",
+    "X-User-Id": "${MCP_USER_ID}"
+  },
+  "roles": {
+    "llm_generate": {
+      "tool": "llm_generate",
+      "promptArg": "prompt",
+      "maxTokensArg": "maxTokens",
+      "timeoutMs": 120000
+    }
+  }
+}

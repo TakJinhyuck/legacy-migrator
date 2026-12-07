@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="common.code">
+
+    <sql id="auditColumns">
+        REG_ID, TO_CHAR(REG_DT, 'YYYY-MM-DD HH24:MI:SS') AS REG_DT
+    </sql>
+
+    <select id="selectCodeList" parameterType="string" resultType="com.acme.shop.vo.CodeVO">
+        SELECT CODE_CD   AS codeCd,
+               fc_get_code_nm(GROUP_CD, CODE_CD) AS codeNm,
+               SORT_SEQ  AS sortSeq
+          FROM TB_CODE
+         WHERE GROUP_CD = #{groupCd}
+           AND USE_YN = 'Y'
+         ORDER BY SORT_SEQ
+    </select>
+
+    <select id="selectCode" parameterType="hashmap" resultType="com.acme.shop.vo.CodeVO">
+        SELECT GROUP_CD AS groupCd,
+               CODE_CD  AS codeCd,
+               CODE_NM  AS codeNm,
+               SORT_SEQ AS sortSeq
+          FROM TB_CODE
+         WHERE GROUP_CD = #{groupCd}
+           AND CODE_CD = #{codeCd}
+    </select>
+</mapper>

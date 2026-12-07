@@ -1,0 +1,25 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+  --font-mono: 'D2Coding', 'JetBrains Mono', Consolas, 'Courier New', monospace;
+}
+
+html {
+  color-scheme: light;
+}
+
+body {
+  @apply bg-slate-50 text-slate-800 antialiased;
+}
+
+/* 코드 하이라이트 */
+.hl-fn {
+  @apply rounded bg-rose-100 px-0.5 font-semibold text-rose-700 ring-1 ring-rose-300;
+}
+.hl-oracle {
+  @apply rounded bg-amber-100 px-0.5 text-amber-800;
+}
+.hl-dollar {
+  @apply rounded bg-fuchsia-100 px-0.5 font-semibold text-fuchsia-700 ring-1 ring-fuchsia-300;
+}

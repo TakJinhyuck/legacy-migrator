@@ -1,0 +1,27 @@
+{
+  "functionPrefixes": ["FC_"],
+  "extraFunctionPatterns": [],
+  "excludeDirs": ["node_modules", ".git", ".svn", "target", "build", "bin", "out", ".idea", ".settings"],
+  "maxFileSizeKb": 2048,
+  "queryDslDynamicTagThreshold": 3,
+  "difficulty": {
+    "weights": {
+      "userFunction": 3,
+      "callable": 4,
+      "connectBy": 3,
+      "merge": 2,
+      "dollarParam": 2,
+      "outerJoinPlus": 2,
+      "rownum": 1,
+      "decode": 1,
+      "nvl": 0.5,
+      "hint": 1,
+      "selectKeySequence": 1,
+      "dateFunction": 0.5,
+      "dynamicTag": 0.5,
+      "dual": 0.5
+    },
+    "mediumFrom": 3,
+    "highFrom": 7
+  }
+}

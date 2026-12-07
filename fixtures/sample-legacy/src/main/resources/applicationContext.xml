@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans">
+    <!-- 매퍼가 아닌 일반 XML: 스캐너가 조용히 무시해야 한다 -->
+    <bean id="sqlSession" class="org.mybatis.spring.SqlSessionTemplate"/>
+</beans>
