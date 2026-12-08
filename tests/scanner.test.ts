@@ -151,3 +151,39 @@ describe('scanProject (가상 샘플)', () => {
     });
   });
 });
+
+describe('중복 매퍼 처리', () => {
+  it('빌드 산출물 등에 복사된 같은 매퍼는 원본(src/) 하나만 남기고 제외 목록에 기록한다', async () => {
+    const { cpSync, mkdirSync, mkdtempSync, rmSync } = await import('node:fs');
+    const os = await import('node:os');
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'lm-dup-'));
+    try {
+      cpSync(FIXTURE, tmp, { recursive: true });
+      const src = path.join(tmp, 'src/main/resources/mapper/order/OrderMapper.xml');
+      // excludeDirs 에 걸리지 않는 폴더명으로 복사본 2개 생성
+      for (const d of ['backup/mapper', 'copy/x/y']) {
+        const dir = path.join(tmp, d);
+        mkdirSync(dir, { recursive: true });
+        cpSync(src, path.join(dir, 'OrderMapper.xml'));
+      }
+      const dup = await scanProject(tmp, { config: DEFAULT_SCANNER_CONFIG });
+      const base = await scanProject(FIXTURE, { config: DEFAULT_SCANNER_CONFIG });
+
+      const ids = [...dup.apis, ...dup.sqlUnits].map((u) => u.id);
+      assert.equal(new Set(ids).size, ids.length, '유닛 id 중복 없음');
+      const keys = dup.statements.map((s) => s.key);
+      assert.equal(new Set(keys).size, keys.length, 'statement key 중복 없음');
+      assert.equal(dup.summary.statementCount, base.summary.statementCount);
+      assert.equal(dup.summary.mapperFiles, base.summary.mapperFiles);
+      assert.ok(dup.statements.filter((s) => s.namespace.includes('Order')).every((s) => s.file.startsWith('src/')));
+      const dropped = dup.skipped.filter((s) => /중복 매퍼/.test(s.reason)).map((s) => s.file).sort();
+      assert.deepEqual(dropped, ['backup/mapper/OrderMapper.xml', 'copy/x/y/OrderMapper.xml']);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('classes 폴더는 기본 제외 대상이다', () => {
+    assert.ok(DEFAULT_SCANNER_CONFIG.excludeDirs.includes('classes'));
+  });
+});

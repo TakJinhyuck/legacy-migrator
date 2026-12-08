@@ -19,7 +19,7 @@ export interface ScannerConfig {
 export const DEFAULT_SCANNER_CONFIG: ScannerConfig = {
   functionPrefixes: ['FC_'],
   extraFunctionPatterns: [],
-  excludeDirs: ['node_modules', '.git', '.svn', 'target', 'build', 'bin', 'out', '.idea', '.settings'],
+  excludeDirs: ['node_modules', '.git', '.svn', 'target', 'build', 'bin', 'out', 'classes', '.idea', '.settings'],
   maxFileSizeKb: 2048,
   queryDslDynamicTagThreshold: 3,
   difficulty: {

@@ -350,3 +350,41 @@ export function buildStatements(mappers: ParsedMapper[], cfg: ScannerConfig): Ma
   const sqlFragments: SqlFragmentInfo[] = [...fragments.values()].map((f) => ({ key: f.key, file: f.file, line: f.el.line, endLine: f.el.endLine }));
   return { files, statements, resultMaps, sqlFragments };
 }
+
+const STATEMENT_TAGS = ['select', 'insert', 'update', 'delete'];
+
+/** 원본 소스일수록 낮은 값: src/ 아래 → 경로 깊이가 얕은 것 → 사전순 */
+function mapperPathRank(file: string): [number, number, string] {
+  const parts = file.split('/');
+  return [parts.includes('src') ? 0 : 1, parts.length, file];
+}
+
+/**
+ * 같은 namespace 의 같은 statement id 를 가진 매퍼 파일이 여러 벌 있으면(빌드 산출물 복사본, 백업 폴더 등)
+ * 원본에 가까운 한 파일만 남긴다. MyBatis 도 같은 id 중복을 허용하지 않으므로 겹치는 파일은 통째로 제외한다.
+ * namespace 를 여러 파일로 나눴더라도 id 가 겹치지 않으면 모두 유지한다.
+ */
+export function dedupeMappers(mappers: ParsedMapper[]): { kept: ParsedMapper[]; dropped: { file: string; reason: string }[] } {
+  const ordered = [...mappers].sort((a, b) => {
+    const ra = mapperPathRank(a.file);
+    const rb = mapperPathRank(b.file);
+    return ra[0] - rb[0] || ra[1] - rb[1] || ra[2].localeCompare(rb[2]);
+  });
+  const owner = new Map<string, string>(); // statement key → 채택된 파일
+  const keptSet = new Set<ParsedMapper>();
+  const dropped: { file: string; reason: string }[] = [];
+  for (const m of ordered) {
+    const keys = childElements(m.root)
+      .filter((el) => STATEMENT_TAGS.includes(el.name))
+      .map((el) => `${m.namespace}.${el.attrs.id ?? ''}`);
+    const clash = keys.find((k) => owner.has(k));
+    if (clash) {
+      dropped.push({ file: m.file, reason: `중복 매퍼 — ${owner.get(clash)} 와 같은 namespace/id (${clash}) 를 가짐(제외)` });
+      continue;
+    }
+    for (const k of keys) owner.set(k, m.file);
+    keptSet.add(m);
+  }
+  // 원래(파일 경로) 순서 유지
+  return { kept: mappers.filter((m) => keptSet.has(m)), dropped };
+}
