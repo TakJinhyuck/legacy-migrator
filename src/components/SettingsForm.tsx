@@ -5,6 +5,7 @@ import type { ConnectionTestResult } from '@/lib/llm';
 import type { ConnectionStatus } from '@/lib/settings/status';
 import type { PublicSettings } from '@/lib/settings/store';
 import type { MonthlySummary, UsageEntry } from '@/lib/settings/usage';
+import { LocalTime } from './LocalTime';
 
 interface Snapshot {
   settings: PublicSettings;
@@ -309,7 +310,7 @@ export function SettingsForm() {
               <tbody className="divide-y divide-slate-100">
                 {recent.map((e, i) => (
                   <tr key={`${e.at}-${i}`}>
-                    <td className="px-3 py-1.5 text-slate-500">{new Date(e.at).toLocaleString('ko-KR')}</td>
+                    <td className="px-3 py-1.5 text-slate-500"><LocalTime value={e.at} /></td>
                     <td className="px-3 py-1.5 font-mono">{e.unitId}</td>
                     <td className="px-3 py-1.5 text-right tabular-nums">{fmt(e.inputTokens)}</td>
                     <td className="px-3 py-1.5 text-right tabular-nums">{fmt(e.outputTokens)}</td>

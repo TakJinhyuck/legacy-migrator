@@ -8,7 +8,7 @@ import { toPosixRelative } from '../paths';
 import { loadScannerConfig, type ScannerConfig } from './config';
 import { parseJavaFile } from './java';
 import { linkProject } from './linker';
-import { buildStatements, parseMapperFile, type ParsedMapper } from './mybatis';
+import { buildStatements, dedupeMappers, parseMapperFile, type ParsedMapper } from './mybatis';
 import type { JavaClass, ScanResult, SkippedFile } from './types';
 
 export * from './types';
@@ -118,7 +118,9 @@ export async function scanProject(root: string, opts: ScanOptions = {}): Promise
     }
   }
 
-  const built = buildStatements(mappers, cfg);
+  const deduped = dedupeMappers(mappers);
+  skipped.push(...deduped.dropped);
+  const built = buildStatements(deduped.kept, cfg);
   const linked = linkProject(classes, built.statements, cfg);
   if (javaFiles === 0 && xmlFiles === 0) {
     throw new ScanError('EMPTY', `Java/XML 파일이 없습니다: ${root}`);
@@ -138,7 +140,7 @@ export async function scanProject(root: string, opts: ScanOptions = {}): Promise
       functionTotal: linked.functions.reduce((s, f) => s + f.callCount, 0),
       javaFiles,
       xmlFiles,
-      mapperFiles: mappers.length,
+      mapperFiles: deduped.kept.length,
     },
     skipped,
     classes,

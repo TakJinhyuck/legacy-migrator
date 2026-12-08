@@ -8,6 +8,7 @@ import type { ConnectionStatus } from '@/lib/settings/status';
 import type { MonthlySummary } from '@/lib/settings/usage';
 import { estimateCall } from '@/lib/settings/tokenEstimate';
 import { MarkdownView } from './MarkdownView';
+import { LocalTime } from './LocalTime';
 
 export interface ReportView {
   markdown: string;
@@ -267,7 +268,7 @@ export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId:
           {tab === 'report' && report && (
             <span className="ml-auto pr-3 text-[11px] text-slate-400">
               {fromCache ? '저장본 · ' : ''}
-              {new Date(report.updatedAt).toLocaleString('ko-KR')}
+              <LocalTime value={report.updatedAt} />
             </span>
           )}
         </div>
