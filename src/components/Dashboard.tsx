@@ -5,6 +5,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { DashboardData, UnitRow } from '@/lib/analyzer/dashboard';
 import type { Difficulty } from '@/lib/scanner/types';
 import { DifficultyBadge, RecommendationBadge, Tag } from './Badges';
+import { LocalTime } from './LocalTime';
 
 type Tab = 'units' | 'functions';
 
@@ -83,7 +84,7 @@ export function Dashboard({ initial, defaultRoot }: { initial: DashboardData | n
               {data.root}
             </span>
             <span className="shrink-0">
-              {new Date(data.scannedAt).toLocaleString('ko-KR')} 스캔 · {data.durationMs}ms · Java {data.summary.javaFiles}개 · XML {data.summary.xmlFiles}개 (매퍼 {data.summary.mapperFiles}개)
+              <LocalTime value={data.scannedAt} /> 스캔 · {data.durationMs}ms · Java {data.summary.javaFiles}개 · XML {data.summary.xmlFiles}개 (매퍼 {data.summary.mapperFiles}개)
             </span>
           </div>
           {data.skipped.length > 0 && (
