@@ -92,8 +92,8 @@ async function main() {
 
   // 5) 검증: 빌드 PC 사용자의 개인 토큰/환경변수 값이 배포판 어디에도 없어야 한다
   console.log('▶ 배포판 비밀값 미포함 검증');
-  const stored = await loadStoredSettings(getUserDataDir()).catch(() => ({}) as { mcpToken?: string });
-  const secrets = [stored.mcpToken, process.env.MCP_TOKEN].filter((s): s is string => !!s);
+  const stored = await loadStoredSettings(getUserDataDir()).catch(() => ({}) as { mcpToken?: string; agentClientSecret?: string });
+  const secrets = [stored.mcpToken, stored.agentClientSecret, process.env.MCP_TOKEN, process.env.DEVX_CLIENT_SECRET].filter((s): s is string => !!s);
   const result = await verifyDist(out, { secrets });
   if (!result.ok) {
     console.error('\n✕ 검증 실패 — 배포하지 마세요:');

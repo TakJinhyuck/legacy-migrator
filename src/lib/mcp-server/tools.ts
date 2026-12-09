@@ -20,7 +20,7 @@ export interface ToolContext {
 export const TOOL_DEFINITIONS: Tool[] = [
   {
     name: 'get_status',
-    description: 'legacy-migrator 의 AI 연결 상태(정적 분석 전용 / 사내 MCP mock·live)와 이번 달 AI 호출 횟수를 조회합니다.',
+    description: 'legacy-migrator 의 AI 연결 상태(정적 분석 전용 / 사내 MCP mock·live / 사내 Agent API)와 이번 달 AI 호출 횟수를 조회합니다.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -57,7 +57,7 @@ export const TOOL_DEFINITIONS: Tool[] = [
   {
     name: 'generate_report',
     description:
-      '사내 MCP 로 전환 설계서를 생성합니다. 이미 생성된 설계서가 있으면 AI 를 호출하지 않고 캐시를 돌려줍니다(regenerate=true 일 때만 다시 생성).',
+      '연결된 사내 AI(사내 MCP 또는 사내 Agent API)로 전환 설계서를 생성합니다. 이미 생성된 설계서가 있으면 AI 를 호출하지 않고 캐시를 돌려줍니다(regenerate=true 일 때만 다시 생성).',
     inputSchema: {
       type: 'object',
       properties: {
