@@ -8,12 +8,15 @@ import { guardMutation, readJson } from '../_guard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 300;
+// 그룹 분석은 AI 를 여러 번 부르므로 넉넉히 잡는다
+export const maxDuration = 900;
 
 interface Body {
   unitId?: string;
   include?: string[];
   regenerate?: boolean;
+  /** 길이 제한을 넘을 때: fit(줄여서 1번 호출) / group(그룹으로 나눠 여러 번 호출) */
+  mode?: string;
 }
 
 /**
@@ -35,6 +38,7 @@ export async function POST(req: Request) {
       unitId: body.unitId,
       include: Array.isArray(body.include) ? body.include.filter((x) => typeof x === 'string') : undefined,
       regenerate: body.regenerate === true,
+      mode: body.mode === 'group' ? 'group' : 'fit',
       settings,
       signal: req.signal,
     });

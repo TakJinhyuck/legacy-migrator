@@ -2,7 +2,7 @@
  * 시연용 Mock 백엔드 — 사내망 없이도 화면·연결 테스트·설계서 생성 흐름을 확인한다.
  * 프롬프트 안의 [정적 분석 팩트]만 규칙 기반으로 재구성한 "예시" 설계서를 돌려주며, 실제 AI 분석이 아니다.
  */
-import { REPORT_SECTIONS } from '../analyzer/promptTemplate';
+import { MEMO_MARK, REPORT_SECTIONS } from '../analyzer/promptTemplate';
 import { failure } from './diagnose';
 import type { GenerateOptions, GenerateOutput, LlmBackend } from './types';
 
@@ -103,6 +103,24 @@ export function buildMockReport(prompt: string): string {
   return L.join('\n');
 }
 
+/** 그룹 분석의 메모 요청에 대한 Mock 응답 — 이번 그룹 소스 조각 제목만 정리한다 */
+export function buildMockMemo(prompt: string): string {
+  const group = /\*\*그룹 (\d+\/\d+)\*\*/.exec(prompt)?.[1] ?? '?';
+  const parts = [...(prompt.split('# [소스 조각]')[1] ?? '').matchAll(/^### (.+)$/gm)].map((m) => m[1]);
+  return [
+    `### 호출 경로`,
+    `(Mock) 그룹 ${group}: ${parts.join(' → ') || '소스 조각 없음'}`,
+    '### 핵심 비즈니스 규칙 (조건 분기·계산·상태 변경)',
+    '(Mock) AI 분석이 아니므로 비즈니스 규칙은 확인 필요',
+    '### 쿼리별 동작과 전환 주의점',
+    '(Mock) 정적 분석 팩트 참고',
+    '### 다른 그룹과의 연결점',
+    '(Mock) 확인 필요',
+    '### 확인 필요',
+    '- (Mock) 실제 메모는 사내 Agent API 로 생성됩니다.',
+  ].join('\n');
+}
+
 export function createMockBackend(opts: { delayMs?: number } = {}): MockBackend {
   const delay = opts.delayMs ?? 400;
   return {
@@ -112,7 +130,7 @@ export function createMockBackend(opts: { delayMs?: number } = {}): MockBackend 
     },
     async generate(prompt: string, o: GenerateOptions = {}): Promise<GenerateOutput> {
       await sleep(delay, o.signal);
-      return { text: buildMockReport(prompt) };
+      return { text: prompt.includes(MEMO_MARK) ? buildMockMemo(prompt) : buildMockReport(prompt) };
     },
   };
 }
