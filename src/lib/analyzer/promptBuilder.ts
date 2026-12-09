@@ -9,7 +9,7 @@ import type { ChainNode, ScanResult } from '../scanner/types';
 import { assemblePrompt, fitPrompt, type ContextFile, type ContextLayer, type FitResult } from './promptTemplate';
 import { collectJavaKeys, flattenChain, type ResolvedUnit } from './units';
 
-export { REPORT_SECTIONS, assemblePrompt, compactSource, fitPrompt, type ContextFile, type ContextLayer, type FitResult } from './promptTemplate';
+export { REPORT_SECTIONS, assemblePrompt, assembleFinalPrompt, compactSource, fitPrompt, planGroups, type ContextFile, type ContextLayer, type FitResult, type GroupPlan } from './promptTemplate';
 
 const LAYER_LABEL: Record<ContextLayer, string> = {
   controller: 'Controller',
@@ -64,7 +64,45 @@ export async function collectContextFiles(scan: ScanResult, unit: ResolvedUnit):
   for (const rm of unit.resultMaps) {
     await push({ id: `xml:resultMap:${rm.key}`, layer: 'xml', label: `XML <resultMap> — ${rm.key}`, file: rm.file, startLine: rm.line, endLine: rm.endLine, language: 'xml' });
   }
+  return withBranches(out, unit);
+}
+
+/** 체인의 루트 → 끝 경로 목록 */
+function leafPaths(node: ChainNode, trail: ChainNode[] = [], out: ChainNode[][] = []): ChainNode[][] {
+  const path = [...trail, node];
+  if (node.children.length === 0) out.push(path);
+  for (const c of node.children) leafPaths(c, path, out);
   return out;
+}
+
+/**
+ * 각 소스 조각이 어느 호출 경로에 속하는지 표시한다 (그룹 분석용).
+ * 경로에 걸리지 않은 조각(예: 경로를 특정할 수 없는 resultMap)은 모든 경로에 넣는다.
+ */
+function withBranches(files: ContextFile[], unit: ResolvedUnit): ContextFile[] {
+  const paths = leafPaths(unit.chain);
+  const member = new Map<string, Set<number>>();
+  const add = (id: string, b: number) => {
+    if (!member.has(id)) member.set(id, new Set());
+    member.get(id)!.add(b);
+  };
+  paths.forEach((path, b) => {
+    for (const node of path) {
+      if (node.layer !== 'sql') {
+        if (node.className && node.method) add(`${node.layer}:${node.className}.${node.method}`, b);
+        continue;
+      }
+      const st = unit.statements.find((x) => x.key === node.statementKey);
+      if (!st) continue;
+      add(`xml:${st.key}`, b);
+      for (const inc of st.includes) add(`xml:sql:${inc}`, b);
+      if (st.resultMap) {
+        for (const rm of unit.resultMaps) if (rm.key === st.resultMap || rm.key.endsWith(`.${st.resultMap}`)) add(`xml:resultMap:${rm.key}`, b);
+      }
+    }
+  });
+  const all = paths.map((_, i) => i);
+  return files.map((f) => ({ ...f, branches: member.has(f.id) ? [...member.get(f.id)!].sort((a, b) => a - b) : all }));
 }
 
 function chainText(node: ChainNode, depth = 0): string {

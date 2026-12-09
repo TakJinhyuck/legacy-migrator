@@ -22,6 +22,11 @@ export interface ContextFile {
   endLine: number;
   language: 'java' | 'xml';
   content: string;
+  /**
+   * 이 조각이 속한 호출 경로(체인의 루트→끝 경로) 번호들. 그룹 분석에서 경로별로 묶을 때 쓴다.
+   * 공통 상위 코드(Controller·Service 등)는 여러 경로에 속한다. 없으면 그룹 분석을 하지 않는다.
+   */
+  branches?: number[];
 }
 
 export const PROMPT_HEADER = [
@@ -72,8 +77,8 @@ function block(f: ContextFile, content: string): string[] {
 }
 
 /** 헤더 + 팩트 + 선택된 소스 조각으로 최종 프롬프트 조립 (notice 는 [소스 조각] 바로 아래에 들어감) */
-export function assemblePrompt(facts: string, selected: ContextFile[], notice?: string): string {
-  const out: string[] = [PROMPT_HEADER, '', '---', '# [정적 분석 팩트]', facts, '', '---', '# [소스 조각]'];
+export function assemblePrompt(facts: string, selected: ContextFile[], notice?: string, header: string = PROMPT_HEADER): string {
+  const out: string[] = [header, '', '---', '# [정적 분석 팩트]', facts, '', '---', '# [소스 조각]'];
   if (notice) out.push(notice);
   if (selected.length === 0) out.push('(선택된 소스 조각 없음 — 정적 분석 팩트만으로 작성)');
   for (const f of selected) out.push(...block(f, compactSource(f.content)));
@@ -143,15 +148,15 @@ function noticeFor(limit: number, trimmed: TrimmedPart[], omitted: { label: stri
  * 선택한 소스 조각으로 프롬프트를 만들되, limit(글자 수)를 넘으면 우선순위대로 조각을 줄이거나 뺀다.
  * 화면(미리보기)과 서버(실제 호출)가 같은 함수를 쓰므로 결과가 같다.
  */
-export function fitPrompt(facts: string, selected: ContextFile[], limit: number): FitResult {
+export function fitPrompt(facts: string, selected: ContextFile[], limit: number, header: string = PROMPT_HEADER): FitResult {
   const compacted = selected.map((f) => ({ f, content: compactSource(f.content) }));
-  const full = assemblePrompt(facts, selected);
+  const full = assemblePrompt(facts, selected, undefined, header);
   const base = { limit: limit > 0 ? limit : 0, originalLength: full.length };
   if (limit <= 0 || full.length <= limit) return { ...base, prompt: full, trimmed: [], omitted: [], overLimit: false };
 
   const order = [...compacted].sort((a, b) => PRIORITY[a.f.layer] - PRIORITY[b.f.layer]);
   const render = (parts: Map<string, string>, notice?: string) => {
-    const out: string[] = [PROMPT_HEADER, '', '---', '# [정적 분석 팩트]', facts, '', '---', '# [소스 조각]'];
+    const out: string[] = [header, '', '---', '# [정적 분석 팩트]', facts, '', '---', '# [소스 조각]'];
     if (notice) out.push(notice);
     if (parts.size === 0) out.push('(선택된 소스 조각 없음 — 정적 분석 팩트만으로 작성)');
     for (const { f } of compacted) if (parts.has(f.id)) out.push(...block(f, parts.get(f.id)!));
@@ -191,4 +196,139 @@ export function fitPrompt(facts: string, selected: ContextFile[], limit: number)
   }
   const prompt = render(new Map(), noticeFor(limit, [], order.map(({ f }) => f)));
   return { ...base, prompt, trimmed: [], omitted: order.map(({ f }) => ({ id: f.id, label: f.label })), overLimit: prompt.length > limit };
+}
+
+// ---------------- 그룹 분석 (길이 제한을 넘을 때 선택) ----------------
+//
+// 호출 경로(Controller → Service → DAO → SQL)별로 소스 조각을 묶어 그룹마다 "분석 메모"를 받고,
+// 마지막에 정적 분석 팩트 + 모든 메모로 설계서를 쓴다. 공통 상위 코드는 모든 그룹에 함께 넣으므로
+// 그룹 안에서는 "이 쿼리를 언제, 왜 부르는지"가 끊기지 않는다.
+
+/** Mock 등이 메모 요청을 알아보는 표식 */
+export const MEMO_MARK = '[그룹 분석 메모 요청]';
+const MEMO_MAX_CHARS = 6000;
+const MEMO_MIN_CHARS = 500;
+
+export function memoHeader(k: number, n: number, memoChars: number): string {
+  return [
+    MEMO_MARK,
+    '당신은 Java 1.6 + Oracle + MyBatis 3.0 레거시를 Spring Boot(Java 17/21) + MySQL + Spring Data JPA/QueryDSL 로 전환하는 수석 아키텍트입니다.',
+    `이 API 는 소스가 길어 호출 경로별로 ${n}개 그룹으로 나눠 읽습니다. 지금은 **그룹 ${k}/${n}** 입니다.`,
+    '[정적 분석 팩트]는 API 전체의 지도(호출 체인·쿼리·함수)이고, [소스 조각]은 이번 그룹의 호출 경로에 해당하는 코드입니다.',
+    '아직 설계서를 쓰지 말고, 마지막 단계에서 설계서를 쓸 수 있도록 이번 그룹의 **분석 메모**만 작성하세요.',
+    '',
+    '## 메모 규칙',
+    `- 한국어 Markdown, 최대 ${memoChars.toLocaleString('ko-KR')}자.`,
+    '- 소스에 있는 내용만 쓰고 근거 위치(파일:행)를 붙입니다. 추측이 필요한 부분은 "확인 필요"로 표시합니다.',
+    '- `FC_*` 등 DB 함수의 내부 로직은 추측하지 않습니다.',
+    '- 다른 그룹과 이어지는 지점(이 경로로 들어오는 입력, 다른 경로로 넘기는 값·상태)을 꼭 적습니다.',
+    '',
+    '## 메모 형식 (제목 그대로)',
+    '### 호출 경로',
+    '### 핵심 비즈니스 규칙 (조건 분기·계산·상태 변경)',
+    '### 쿼리별 동작과 전환 주의점',
+    '### 다른 그룹과의 연결점',
+    '### 확인 필요',
+  ].join('\n');
+}
+
+/** 마지막 단계(설계서 작성) 헤더 — 소스 조각 대신 그룹별 분석 메모를 근거로 쓴다 */
+export const FINAL_HEADER = PROMPT_HEADER.replace('[소스 조각]만 근거로', '[그룹별 분석 메모]만 근거로').replace(
+  '## 작성 규칙',
+  '## 작성 규칙\n- [그룹별 분석 메모]는 같은 API 를 호출 경로별로 나눠 읽은 결과입니다. 하나의 흐름으로 합쳐 쓰고, 그룹 사이 연결점을 1번 섹션에 반영합니다.',
+);
+
+export interface GroupPart {
+  /** 1부터 */
+  index: number;
+  /** 사람이 읽는 그룹 이름 (주로 이 경로의 SQL) */
+  title: string;
+  fileIds: string[];
+  /** 이 그룹의 메모 요청 프롬프트 (제한을 넘으면 이 안에서 줄인다) */
+  fit: FitResult;
+}
+
+export interface GroupPlan {
+  limit: number;
+  memoChars: number;
+  groups: GroupPart[];
+  /** AI 호출 횟수 = 그룹 수 + 1(마지막 설계서 작성) */
+  calls: number;
+}
+
+function groupTitle(files: ContextFile[]): string {
+  const sql = files.filter((f) => f.layer === 'xml' && !/^xml:(sql|resultMap):/.test(f.id)).map((f) => f.label.replace(/^XML — /, ''));
+  if (sql.length) return sql.join(', ');
+  return files.at(-1)?.label ?? '(빈 그룹)';
+}
+
+function finalBase(facts: string): string {
+  return [FINAL_HEADER, '', '---', '# [정적 분석 팩트]', facts, '', '---', '# [그룹별 분석 메모]'].join('\n');
+}
+
+/**
+ * 그룹 분석 계획. 제한이 없거나, 전체가 제한 안이거나, 경로가 하나뿐이라 나눌 수 없으면 null.
+ * 화면(미리보기)과 서버(실제 호출)가 같은 함수를 쓴다.
+ */
+export function planGroups(facts: string, selected: ContextFile[], limit: number): GroupPlan | null {
+  if (limit <= 0 || !selected.some((f) => f.branches?.length)) return null;
+  if (assemblePrompt(facts, selected).length <= limit) return null;
+
+  const max = Math.max(...selected.flatMap((f) => f.branches ?? [-1]));
+  let sets: ContextFile[][] = [];
+  for (let b = 0; b <= max; b++) {
+    const set = selected.filter((f) => !f.branches || f.branches.includes(b));
+    if (set.length && !sets.some((o) => o.length === set.length && o.every((x, i) => x === set[i]))) sets.push(set);
+  }
+  // 다른 경로에 모두 포함되는 경로(예: 끝이 연결되지 않은 경로)는 따로 묶지 않는다
+  sets = sets.filter((set, i) => !sets.some((o, j) => j !== i && o.length > set.length && set.every((x) => o.includes(x))));
+  if (sets.length < 2) return null;
+
+  // 이웃한 경로끼리 제한 안에서 최대한 합쳐 호출 횟수를 줄인다 (공통 상위 코드는 한 번만 들어간다)
+  const estimate = (files: ContextFile[]) => assemblePrompt(facts, files, undefined, memoHeader(99, 99, MEMO_MAX_CHARS)).length;
+  const merged: ContextFile[][] = [];
+  let cur: ContextFile[] = [];
+  for (const set of sets) {
+    const cand = selected.filter((f) => cur.includes(f) || set.includes(f));
+    if (!cur.length || estimate(cand) <= limit) cur = cand;
+    else {
+      merged.push(cur);
+      cur = set;
+    }
+  }
+  merged.push(cur);
+  const n = merged.length;
+  if (n < 2) return null;
+
+  // 마지막 단계에서 모든 메모가 제한 안에 들어가도록 메모 길이를 정한다
+  const memoChars = Math.min(MEMO_MAX_CHARS, Math.floor((limit - finalBase(facts).length - n * 150) / n));
+  if (memoChars < MEMO_MIN_CHARS) return null;
+
+  const groups = merged.map((files, i) => ({
+    index: i + 1,
+    title: groupTitle(files),
+    fileIds: files.map((f) => f.id),
+    fit: fitPrompt(facts, files, limit, memoHeader(i + 1, n, memoChars)),
+  }));
+  if (groups.some((g) => g.fit.overLimit)) return null;
+  return { limit, memoChars, groups, calls: n + 1 };
+}
+
+/** 마지막 단계 프롬프트: 팩트 + 그룹별 메모. 넘으면 메모 뒷부분을 똑같이 나눠 자른다. */
+export function assembleFinalPrompt(facts: string, titles: string[], memos: string[], limit: number): { prompt: string; truncated: number; overLimit: boolean } {
+  const n = memos.length;
+  const render = (texts: string[]) => [finalBase(facts), ...texts.flatMap((t, i) => ['', `## [그룹 ${i + 1}/${n}] ${titles[i] ?? ''}`, t])].join('\n');
+  const full = render(memos);
+  if (limit <= 0 || full.length <= limit) return { prompt: full, truncated: 0, overLimit: false };
+  const cut = '\n… (길이 제한으로 메모 뒷부분 생략 — 확인 필요)';
+  const share = Math.floor((limit - render(memos.map(() => '')).length) / Math.max(1, n)) - cut.length;
+  if (share < 200) return { prompt: full, truncated: 0, overLimit: true };
+  let truncated = 0;
+  const texts = memos.map((m) => {
+    if (m.length <= share) return m;
+    truncated++;
+    return m.slice(0, share) + cut;
+  });
+  const prompt = render(texts);
+  return { prompt, truncated, overLimit: prompt.length > limit };
 }

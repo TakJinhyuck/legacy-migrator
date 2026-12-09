@@ -7,14 +7,16 @@ import type { Difficulty } from '@/lib/scanner/types';
 import { DifficultyBadge, RecommendationBadge, Tag } from './Badges';
 import { LocalTime } from './LocalTime';
 
-type Tab = 'units' | 'functions';
+type Tab = 'api' | 'sql' | 'functions';
 
 export function Dashboard({ initial, defaultRoot }: { initial: DashboardData | null; defaultRoot: string }) {
   const [data, setData] = useState<DashboardData | null>(initial);
   const [root, setRoot] = useState(initial?.root ?? defaultRoot);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('units');
+  const [tab, setTab] = useState<Tab>('api');
+  const apiUnits = useMemo(() => data?.units.filter((u) => u.kind === 'api') ?? [], [data]);
+  const sqlUnits = useMemo(() => data?.units.filter((u) => u.kind === 'sql') ?? [], [data]);
 
   async function runScan(target = root) {
     setLoading(true);
@@ -102,14 +104,17 @@ export function Dashboard({ initial, defaultRoot }: { initial: DashboardData | n
 
           <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
             <div className="flex border-b border-slate-200 px-2">
-              <TabButton active={tab === 'units'} onClick={() => setTab('units')}>
-                API / Mapper 목록 <span className="ml-1 text-slate-400">{data.units.length}</span>
+              <TabButton active={tab === 'api'} onClick={() => setTab('api')}>
+                API 목록 <span className="ml-1 text-slate-400">{apiUnits.length}</span>
+              </TabButton>
+              <TabButton active={tab === 'sql'} onClick={() => setTab('sql')}>
+                Mapper 쿼리 (API 미연결) <span className="ml-1 text-slate-400">{sqlUnits.length}</span>
               </TabButton>
               <TabButton active={tab === 'functions'} onClick={() => setTab('functions')}>
                 FC_* 함수 인벤토리 <span className="ml-1 text-slate-400">{data.functions.length}</span>
               </TabButton>
             </div>
-            {tab === 'units' ? <UnitTable units={data.units} /> : <FunctionTable data={data} />}
+            {tab === 'api' ? <UnitTable key="api" kind="api" units={apiUnits} /> : tab === 'sql' ? <UnitTable key="sql" kind="sql" units={sqlUnits} /> : <FunctionTable data={data} />}
           </div>
         </>
       )}
@@ -149,10 +154,10 @@ function TabButton({ active, onClick, children }: { active: boolean; onClick: ()
   );
 }
 
-function UnitTable({ units }: { units: UnitRow[] }) {
+function UnitTable({ units, kind }: { units: UnitRow[]; kind: 'api' | 'sql' }) {
+  const isApi = kind === 'api';
   const [fcOnly, setFcOnly] = useState(false);
   const [diff, setDiff] = useState<'' | Difficulty>('');
-  const [kind, setKind] = useState<'' | 'api' | 'sql'>('');
   const [q, setQ] = useState('');
 
   const rows = useMemo(() => {
@@ -161,15 +166,14 @@ function UnitTable({ units }: { units: UnitRow[] }) {
       (u) =>
         (!fcOnly || u.functionNames.length > 0) &&
         (!diff || u.difficulty === diff) &&
-        (!kind || u.kind === kind) &&
         (!query || [u.title, u.className, u.method, ...u.statements, ...u.functionNames].join(' ').toLowerCase().includes(query)),
     );
-  }, [units, fcOnly, diff, kind, q]);
+  }, [units, fcOnly, diff, q]);
 
   return (
     <div>
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-3 text-sm">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="URL·메서드·쿼리 ID·함수명 검색" className="w-64 rounded-md border border-slate-300 px-2.5 py-1.5 text-sm" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={isApi ? 'URL·메서드·쿼리 ID·함수명 검색' : '쿼리 ID·매퍼 파일·함수명 검색'} className="w-64 rounded-md border border-slate-300 px-2.5 py-1.5 text-sm" />
         <label className="flex items-center gap-1.5">
           <input type="checkbox" checked={fcOnly} onChange={(e) => setFcOnly(e.target.checked)} />
           FC_* 포함만
@@ -180,21 +184,17 @@ function UnitTable({ units }: { units: UnitRow[] }) {
           <option value="중">중</option>
           <option value="하">하</option>
         </select>
-        <select value={kind} onChange={(e) => setKind(e.target.value as '' | 'api' | 'sql')} className="rounded-md border border-slate-300 px-2 py-1.5">
-          <option value="">구분 전체</option>
-          <option value="api">API</option>
-          <option value="sql">미연결 SQL</option>
-        </select>
+        {!isApi && <span className="text-xs text-slate-500">어느 API 호출 체인에도 연결되지 않은 MyBatis 쿼리입니다. API 에 연결된 쿼리는 [API 목록]의 각 API 에서 볼 수 있습니다.</span>}
         <span className="ml-auto text-xs text-slate-500">{rows.length}건</span>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs text-slate-500">
             <tr>
-              <th className="px-4 py-2 font-medium">구분</th>
-              <th className="px-4 py-2 font-medium">엔드포인트 / 쿼리</th>
-              <th className="px-4 py-2 font-medium">진입 메서드</th>
-              <th className="px-4 py-2 font-medium">연결 쿼리</th>
+              {isApi && <th className="px-4 py-2 font-medium">메서드</th>}
+              <th className="px-4 py-2 font-medium">{isApi ? '엔드포인트' : '쿼리 (namespace.id)'}</th>
+              <th className="px-4 py-2 font-medium">{isApi ? '진입 메서드' : '매퍼 파일'}</th>
+              {isApi && <th className="px-4 py-2 font-medium">연결 쿼리</th>}
               <th className="px-4 py-2 font-medium">FC_* 함수</th>
               <th className="px-4 py-2 text-right font-medium">Oracle 문법</th>
               <th className="px-4 py-2 font-medium">난이도</th>
@@ -204,9 +204,11 @@ function UnitTable({ units }: { units: UnitRow[] }) {
           <tbody className="divide-y divide-slate-100">
             {rows.map((u) => (
               <tr key={u.id} className="hover:bg-sky-50/50">
-                <td className="px-4 py-2.5">
-                  {u.kind === 'api' ? <Tag tone="sky">{(u.httpMethods ?? []).join('|')}</Tag> : <Tag>SQL</Tag>}
-                </td>
+                {isApi && (
+                  <td className="px-4 py-2.5">
+                    <Tag tone="sky">{(u.httpMethods ?? []).join('|')}</Tag>
+                  </td>
+                )}
                 <td className="px-4 py-2.5">
                   <Link href={`/units/${encodeURIComponent(u.id)}`} className="font-mono font-medium text-slate-900 hover:text-sky-700 hover:underline">
                     {u.kind === 'api' ? u.url : u.title}
@@ -227,7 +229,7 @@ function UnitTable({ units }: { units: UnitRow[] }) {
                   )}
                 </td>
                 <td className="px-4 py-2.5 font-mono text-xs text-slate-600">{u.kind === 'api' ? `${u.className}.${u.method}()` : u.file}</td>
-                <td className="px-4 py-2.5 text-xs text-slate-600">{u.statementCount}개</td>
+                {isApi && <td className="px-4 py-2.5 text-xs text-slate-600">{u.statementCount}개</td>}
                 <td className="px-4 py-2.5">
                   <div className="flex flex-wrap gap-1">
                     {u.functionNames.map((f) => (
@@ -252,7 +254,7 @@ function UnitTable({ units }: { units: UnitRow[] }) {
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
+                <td colSpan={isApi ? 8 : 6} className="px-4 py-10 text-center text-slate-400">
                   조건에 맞는 항목이 없습니다.
                 </td>
               </tr>
