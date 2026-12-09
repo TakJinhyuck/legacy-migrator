@@ -42,6 +42,7 @@ src/lib/            Next.js 비의존 순수 모듈 (npm test 로 직접 검증)
   store/            스캔 캐시 (사용자 데이터 홈 workspace/scans), 원자적 JSON 쓰기
   settings/         개인 설정(store.ts, 0600) · 토큰 추정기 · 사용량 원장(usage.ts) · 예산 계산
   mcp/              mcp.config.json 로더 · Streamable HTTP 라이브 클라이언트 · Mock · 한국어 오류 진단
+  mcp-server/       stdio MCP 서버: .env 로더 · OAuth Client Credentials 토큰 캐시 · 백엔드 API 클라이언트 · 도구
   llm.ts            none / mcp(mock|live) / ollama 분기, 연결 테스트
   security/         로컬 API 보호 (Host/Origin 검사: CSRF·DNS 리바인딩 방어)
 scripts/            build-portable.ts · verify-dist.ts · smoke-portable.ts · portable/(launcher.cjs, 실행.bat, 실행.command, 가이드, 검증기)
@@ -55,6 +56,45 @@ fixtures/sample-legacy/   가상 레거시 샘플 (실제 사내 소스 아님)
 - 토큰은 사용자 데이터 홈의 `settings.json`(0600)에만 저장하며, 브라우저에는 `hasToken` 과 `****1234` 마스킹 값만 내려갑니다.
 - 설계서는 `workspace/reports/{unitId}.md` 에 저장되고, 있으면 재호출 없이 캐시를 표시합니다(`[다시 생성]` 시에만 토큰 사용).
 - 사용량 원장 `usage.json` 에는 일시·대상 ID·토큰 수·결과만 기록합니다(프롬프트 원문·토큰 없음).
+
+## stdio MCP 서버 (Claude Desktop · Claude Code 등에서 사용)
+
+legacy-migrator 기능을 MCP 도구로 노출합니다. 도구는 실행 중인 앱의 `/api/*` 를 호출하므로 **앱(`npm run dev` 또는 포터블 `실행.bat`)이 먼저 떠 있어야** 합니다. 캐시 우선·예산 확인·사용량 원장은 앱 로직을 그대로 따릅니다.
+
+| 도구 | 호출 API | 설명 |
+|---|---|---|
+| `get_status` | `GET /api/status` | AI 연결 상태 · 이번 달 사용량 |
+| `scan_project` | `POST /api/scan` | 레거시 폴더 스캔 (`root` 생략 시 샘플) |
+| `list_units` | `GET /api/scan` | 분석 단위 목록 (난이도·종류·키워드 필터) |
+| `get_report` | `GET /api/reports/{id}` | 저장된 설계서 조회 (토큰 미사용) |
+| `generate_report` | `POST /api/generate` | 설계서 생성 (캐시 우선, 예산 경고 시 `confirmOverBudget=true` 로 재호출) |
+
+설정은 `ENV_PATH` 또는 `./.env` 에서 읽습니다 (MCP 클라이언트의 `env` 블록 값이 우선):
+
+```dotenv
+API_BASE_URL=http://127.0.0.1:3456   # 앱 루트 주소 (그 아래 /api/... 호출)
+CLIENT_ID=                           # 둘 다 비우면 인증 없이 로컬 앱에 직접 연결
+CLIENT_SECRET=
+TOKEN_PATH=/api/v1/auth/token        # 선택. API_BASE_URL 뒤에 붙음 (https://... 절대 URL도 가능)
+# REQUEST_TIMEOUT_MS=30000  GENERATE_TIMEOUT_MS=310000
+```
+
+- `CLIENT_ID`/`CLIENT_SECRET` 을 설정하면 OAuth2 Client Credentials 로 토큰을 발급·캐싱(만료 60초 전 갱신, 동시 발급 1회로 병합)하고 모든 API 호출에 `Authorization: Bearer` 로 싣습니다. 401 이면 강제 재발급 후 1회 재시도합니다.
+- 클라이언트 등록 예시 (stdout 오염을 막기 위해 npm 대신 node 로 직접 실행):
+
+```json
+{
+  "mcpServers": {
+    "legacy-migrator": {
+      "command": "node",
+      "args": ["D:/ai/legacy-migrator/node_modules/tsx/dist/cli.mjs", "D:/ai/legacy-migrator/scripts/mcp-server.ts"],
+      "env": { "ENV_PATH": "D:/ai/legacy-migrator/.env" }
+    }
+  }
+}
+```
+
+터미널에서 직접 띄울 때는 `npm run --silent mcp:server` 를 사용하세요.
 
 ## 데이터 분리 원칙
 
