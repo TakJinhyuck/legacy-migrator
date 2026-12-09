@@ -24,7 +24,6 @@ export const REQUIRED_PATHS = [
   '실행.bat',
   '실행.command',
   'README-배포가이드.md',
-  'mcp.config.json',
   'scanner.config.json',
   '.next/static',
   'public',
@@ -105,25 +104,12 @@ export async function verifyDist(dir: string, opts: VerifyOptions = {}): Promise
       if (text.includes(s)) problems.push(`개인 비밀값이 파일에 포함됨: ${f.rel}`);
     }
     if (!inNodeModules(f.rel)) {
-      // 실제 값이 들어 있는 Bearer 토큰 (${MCP_TOKEN} 같은 자리표시자는 제외)
+      // 실제 값이 들어 있는 Bearer 토큰
       const m = /Bearer\s+([A-Za-z0-9._~+/=-]{16,})/.exec(text);
       if (m) problems.push(`Bearer 토큰으로 보이는 값이 포함됨: ${f.rel}`);
-      if (/"(?:mcpToken|token|apiKey|api_key|password)"\s*:\s*"[^"$]{6,}"/i.test(text) && base.endsWith('.json')) {
+      if (/"(?:mcpToken|agentClientSecret|clientSecret|client_secret|token|apiKey|api_key|password)"\s*:\s*"[^"$]{6,}"/i.test(text) && base.endsWith('.json')) {
         problems.push(`자격 증명으로 보이는 JSON 값이 포함됨: ${f.rel}`);
       }
-    }
-  }
-
-  // 배포판 mcp.config.json 은 자리표시자만 가져야 한다
-  const mcpPath = path.join(dir, 'mcp.config.json');
-  if (existsSync(mcpPath)) {
-    try {
-      const cfg = JSON.parse(readFileSync(mcpPath, 'utf8')) as { headers?: Record<string, string> };
-      for (const [k, v] of Object.entries(cfg.headers ?? {})) {
-        if (v && !v.includes('${')) problems.push(`mcp.config.json 헤더 "${k}" 에 고정 값이 있습니다 (자리표시자 \${MCP_TOKEN}/\${MCP_USER_ID} 만 허용)`);
-      }
-    } catch {
-      problems.push('mcp.config.json 이 올바른 JSON 이 아닙니다');
     }
   }
 

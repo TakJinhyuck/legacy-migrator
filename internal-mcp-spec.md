@@ -5,10 +5,13 @@
 확인하지 못한 부분은 각 섹션에 **"확인 필요"** 로 명시했다.
 
 > **이후 변경 (2026-12-09) — 아래 발췌보다 이 내용이 우선한다.**
-> - AI 연결 방식은 `none`(정적 분석 전용) / `mcp`(사내 MCP: mock·live) 두 가지뿐이다. Ollama 분기와 `OLLAMA_URL`·`OLLAMA_MODEL` 은 삭제되었다.
+> - (당시) AI 연결 방식은 `none`(정적 분석 전용) / `mcp`(사내 MCP: mock·live) 두 가지였다 — 현재는 아래 마지막 항목 참고. Ollama 분기와 `OLLAMA_URL`·`OLLAMA_MODEL` 은 삭제되었다.
 > - 토큰 사용량 추정·기록을 없앴다. 사내 MCP 응답의 usage 를 읽던 `extractUsage()` 와 `src/lib/settings/tokenEstimate.ts` 는 삭제되었고, `usage.json` 에는 일시·대상 ID·연결 방식·결과만 남는다(호출 횟수 기준).
 > - 월 토큰 예산(`monthlyTokenBudget`, `MONTHLY_TOKEN_BUDGET`)과 예산 확인 흐름을 없앴다. `generate_report` 에는 `confirmOverBudget` 인자가 없고, `/api/generate` 는 더 이상 409(confirm) 를 돌려주지 않는다. `src/lib/settings/budget.ts` 는 삭제되었다.
-> - `maxTokens` 인자 전달(`mcp.config.json` 의 `maxTokensArg`)은 사내 MCP 요청 파라미터이므로 그대로 유지된다.
+> - `maxTokens` 인자 전달(`mcp.config.json` 의 `maxTokensArg`)은 사내 MCP 요청 파라미터였으며, 아래 사내 MCP 삭제와 함께 없어졌다.
+> - **stdio MCP 서버(Claude Desktop·Claude Code 연동)는 삭제되었다.** `scripts/mcp-server.ts`, `src/lib/mcp-server/{env,server,api,tools}.ts`, `tests/mcp-server.test.ts`, `npm run mcp:server` 가 없다. 이 문서의 서버 역할·도구(§3.2, §4, §6.1) 발췌는 기록용이다.
+> - OAuth 토큰 캐시는 사내 Agent API 연결에서 계속 쓰이며 `src/lib/agent/token.ts` 로 옮겼다(테스트: `tests/agent-token.test.ts`). `joinUrl` 은 `src/lib/agent/client.ts` 에 있다.
+> - **사내 MCP 연결 방식(`mcp`, Mock/Live)도 삭제되었다.** `src/lib/mcp/{client,config}.ts`, `mcp.config.json`, `@modelcontextprotocol/sdk` 의존성이 없다. 연결 방식은 `none` / `agent`(사내 Agent API) / `mock`(시연용) 세 가지이며, 공통 오류 진단과 Mock 은 `src/lib/ai/` 로 옮겼다(`McpFailure` → `AiFailure`). 이 문서의 사내 MCP 클라이언트 발췌는 기록용이다.
 
 ---
 

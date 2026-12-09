@@ -6,8 +6,8 @@ import { verifyDist } from './portable/verify';
 
 async function main() {
   const dir = path.resolve(process.argv[2] ?? path.join(__dirname, '..', 'dist', 'legacy-migrator'));
-  const stored = await loadStoredSettings(getUserDataDir()).catch(() => ({}) as { mcpToken?: string });
-  const secrets = [stored.mcpToken, process.env.MCP_TOKEN].filter((s): s is string => !!s);
+  const stored = await loadStoredSettings(getUserDataDir()).catch(() => ({}) as { agentClientSecret?: string });
+  const secrets = [stored.agentClientSecret, process.env.DEVX_CLIENT_SECRET].filter((s): s is string => !!s);
   const r = await verifyDist(dir, { secrets });
   if (r.ok) console.log(`✓ 검증 통과: ${dir} (파일 ${r.fileCount}개, ${(r.totalBytes / 1024 / 1024).toFixed(1)}MB)`);
   else {

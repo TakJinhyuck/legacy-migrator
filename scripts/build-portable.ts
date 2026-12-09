@@ -2,7 +2,7 @@
  * npm run dist:portable
  * Next.js standalone 빌드 결과를 ./dist/legacy-migrator/ 에 배포 가능한 형태로 묶는다.
  *   옵션: --skip-build (기존 .next 재사용), --out <폴더>
- * 배포판에는 앱 코드 + 사내 공통 기본값(mcp.config.json, scanner.config.json) + 샘플만 포함하고,
+ * 배포판에는 앱 코드 + 사내 공통 기본값(scanner.config.json) + 샘플만 포함하고,
  * .env / 개인 settings.json / usage.json / workspace 는 절대 포함하지 않는다(마지막에 검증).
  */
 import { spawnSync } from 'node:child_process';
@@ -70,7 +70,7 @@ async function main() {
   await cp(path.join(ROOT, 'public'), path.join(out, 'public'), { recursive: true });
   // 3) 가상 샘플 + 사내 공통 기본값
   await cp(path.join(ROOT, 'fixtures', 'sample-legacy'), path.join(out, 'fixtures', 'sample-legacy'), { recursive: true });
-  for (const f of ['mcp.config.json', 'scanner.config.json']) await cp(path.join(ROOT, f), path.join(out, f));
+  await cp(path.join(ROOT, 'scanner.config.json'), path.join(out, 'scanner.config.json'));
 
   // 4) 실행기 / 안내
   await cp(path.join(PORTABLE_SRC, 'launcher.cjs'), path.join(out, 'launcher.cjs'));
@@ -92,8 +92,8 @@ async function main() {
 
   // 5) 검증: 빌드 PC 사용자의 개인 토큰/환경변수 값이 배포판 어디에도 없어야 한다
   console.log('▶ 배포판 비밀값 미포함 검증');
-  const stored = await loadStoredSettings(getUserDataDir()).catch(() => ({}) as { mcpToken?: string; agentClientSecret?: string });
-  const secrets = [stored.mcpToken, stored.agentClientSecret, process.env.MCP_TOKEN, process.env.DEVX_CLIENT_SECRET].filter((s): s is string => !!s);
+  const stored = await loadStoredSettings(getUserDataDir()).catch(() => ({}) as { agentClientSecret?: string });
+  const secrets = [stored.agentClientSecret, process.env.DEVX_CLIENT_SECRET].filter((s): s is string => !!s);
   const result = await verifyDist(out, { secrets });
   if (!result.ok) {
     console.error('\n✕ 검증 실패 — 배포하지 마세요:');

@@ -6,7 +6,7 @@
  *   다른 호출이 이미 새 토큰을 받아 왔다면 그 토큰을 재사용한다.
  * - 오류 문구에는 client_secret·토큰 값이 절대 들어가지 않는다.
  */
-import { redact } from '../mcp/diagnose';
+import { redact } from '../ai/diagnose';
 
 export interface TokenProviderOptions {
   tokenUrl: string;

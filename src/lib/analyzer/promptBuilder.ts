@@ -6,10 +6,10 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { decodeSource } from '../scanner';
 import type { ChainNode, ScanResult } from '../scanner/types';
-import { assemblePrompt, type ContextFile, type ContextLayer } from './promptTemplate';
+import { assemblePrompt, fitPrompt, type ContextFile, type ContextLayer, type FitResult } from './promptTemplate';
 import { collectJavaKeys, flattenChain, type ResolvedUnit } from './units';
 
-export { REPORT_SECTIONS, assemblePrompt, type ContextFile, type ContextLayer } from './promptTemplate';
+export { REPORT_SECTIONS, assemblePrompt, compactSource, fitPrompt, type ContextFile, type ContextLayer, type FitResult } from './promptTemplate';
 
 const LAYER_LABEL: Record<ContextLayer, string> = {
   controller: 'Controller',
@@ -134,4 +134,10 @@ export interface BuildPromptOptions {
 export function buildPrompt(scan: ScanResult, unit: ResolvedUnit, files: ContextFile[], opts: BuildPromptOptions = {}): string {
   const selected = opts.include ? files.filter((f) => opts.include!.includes(f.id)) : files;
   return assemblePrompt(buildFactsMarkdown(scan, unit), selected);
+}
+
+/** 길이 제한(limit 글자, 0 = 없음)에 맞춘 프롬프트 — 넘으면 우선순위대로 소스 조각을 줄이거나 뺀다 */
+export function buildFittedPrompt(scan: ScanResult, unit: ResolvedUnit, files: ContextFile[], opts: BuildPromptOptions & { limit?: number } = {}): FitResult {
+  const selected = opts.include ? files.filter((f) => opts.include!.includes(f.id)) : files;
+  return fitPrompt(buildFactsMarkdown(scan, unit), selected, opts.limit ?? 0);
 }

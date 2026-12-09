@@ -6,14 +6,21 @@
  * 연동 근거: docs/mcp-integration-source.md
  */
 import os from 'node:os';
-import { joinUrl } from '../mcp-server/env';
-import { createTokenProvider, TokenError, type TokenProvider } from '../mcp-server/token';
-import { diagnoseError, McpFailure, redact } from '../mcp/diagnose';
-import type { GenerateOptions, GenerateOutput, LlmBackend } from '../mcp/types';
+import { createTokenProvider, TokenError, type TokenProvider } from './token';
+import { diagnoseError, AiFailure, redact } from '../ai/diagnose';
+import type { GenerateOptions, GenerateOutput, LlmBackend } from '../ai/types';
+
+/** base 와 경로를 슬래시 중복 없이 잇는다. 경로가 절대 URL 이면 그대로 쓴다. */
+export function joinUrl(base: string, p: string): string {
+  if (/^https?:\/\//i.test(p)) return p;
+  return `${base.replace(/\/+$/, '')}/${p.replace(/^\/+/, '')}`;
+}
 
 export const DEFAULT_AGENT_TOKEN_PATH = '/api/v1/auth/token';
 export const DEFAULT_AGENT_CHAT_PATH = '/api/v1/agent/chat';
 export const DEFAULT_AGENT_TIMEOUT_MS = 120_000;
+/** 사내 Agent API 가 받는 프롬프트 최대 글자 수 ("Prompt too long: … (max: 50000)") */
+export const DEFAULT_AGENT_MAX_PROMPT_CHARS = 50_000;
 
 export interface AgentSettings {
   /** 사내 Agent API 루트 주소 (DEVX_API_BASE_URL) */
@@ -86,15 +93,15 @@ function tokenProviderFor(tokenUrl: string, s: AgentSettings, fetchImpl?: typeof
   return p;
 }
 
-function fromTokenError(e: TokenError): McpFailure {
+function fromTokenError(e: TokenError): AiFailure {
   const st = e.status;
-  if (st === 400 || st === 401) return new McpFailure('auth', `사내 Agent API ${e.message}`, HINT_CREDENTIALS);
-  if (st === 403) return new McpFailure('forbidden', `사내 Agent API ${e.message}`, '이 클라이언트에 Agent API 사용 권한이 있는지 담당자에게 확인해 주세요.');
-  if (st === 404) return new McpFailure('not_found', `사내 Agent API ${e.message}`, `${HINT_URL} 토큰 경로는 DEVX_TOKEN_PATH 로 바꿀 수 있습니다.`);
-  if (st !== undefined && st >= 500) return new McpFailure('server', `사내 Agent API ${e.message}`, '잠시 후 다시 시도해 주세요.');
-  if (/시간이 초과/.test(e.message)) return new McpFailure('timeout', e.message, '사내망/VPN 연결 상태를 확인해 주세요.');
-  if (/연결할 수 없습니다/.test(e.message)) return new McpFailure('network', e.message, `VPN 연결 상태와 ${HINT_URL}`);
-  return new McpFailure('unknown', e.message, e.hint);
+  if (st === 400 || st === 401) return new AiFailure('auth', `사내 Agent API ${e.message}`, HINT_CREDENTIALS);
+  if (st === 403) return new AiFailure('forbidden', `사내 Agent API ${e.message}`, '이 클라이언트에 Agent API 사용 권한이 있는지 담당자에게 확인해 주세요.');
+  if (st === 404) return new AiFailure('not_found', `사내 Agent API ${e.message}`, `${HINT_URL} 토큰 경로는 DEVX_TOKEN_PATH 로 바꿀 수 있습니다.`);
+  if (st !== undefined && st >= 500) return new AiFailure('server', `사내 Agent API ${e.message}`, '잠시 후 다시 시도해 주세요.');
+  if (/시간이 초과/.test(e.message)) return new AiFailure('timeout', e.message, '사내망/VPN 연결 상태를 확인해 주세요.');
+  if (/연결할 수 없습니다/.test(e.message)) return new AiFailure('network', e.message, `VPN 연결 상태와 ${HINT_URL}`);
+  return new AiFailure('unknown', e.message, e.hint);
 }
 
 export function createAgentBackend(s: AgentSettings, opts: { fetch?: typeof fetch } = {}): AgentBackend {
@@ -104,7 +111,7 @@ export function createAgentBackend(s: AgentSettings, opts: { fetch?: typeof fetc
   let ownTokens: TokenProvider | undefined;
 
   function ready(): { tokens: TokenProvider; chatUrl: string } {
-    if (!s.baseUrl) throw new McpFailure('bad_url', '사내 Agent API 주소가 설정되어 있지 않습니다.', HINT_URL);
+    if (!s.baseUrl) throw new AiFailure('bad_url', '사내 Agent API 주소가 설정되어 있지 않습니다.', HINT_URL);
     let chatUrl: string;
     let tokenUrl: string;
     try {
@@ -112,9 +119,9 @@ export function createAgentBackend(s: AgentSettings, opts: { fetch?: typeof fetc
       tokenUrl = new URL(joinUrl(s.baseUrl, s.tokenPath || DEFAULT_AGENT_TOKEN_PATH)).toString();
       if (!/^https?:/i.test(chatUrl) || !/^https?:/i.test(tokenUrl)) throw new Error('protocol');
     } catch {
-      throw new McpFailure('bad_url', '사내 Agent API 주소 형식이 올바르지 않습니다.', 'http:// 또는 https:// 로 시작하는 전체 주소를 입력해 주세요.');
+      throw new AiFailure('bad_url', '사내 Agent API 주소 형식이 올바르지 않습니다.', 'http:// 또는 https:// 로 시작하는 전체 주소를 입력해 주세요.');
     }
-    if (!s.clientId || !s.clientSecret) throw new McpFailure('no_token', '사내 Agent API 인증 정보(Client ID / Client Secret)가 없습니다.', '[설정]에서 Client ID 와 Client Secret 을 입력하고 저장해 주세요.');
+    if (!s.clientId || !s.clientSecret) throw new AiFailure('no_token', '사내 Agent API 인증 정보(Client ID / Client Secret)가 없습니다.', '[설정]에서 Client ID 와 Client Secret 을 입력하고 저장해 주세요.');
     ownTokens ??= tokenProviderFor(tokenUrl, s, opts.fetch);
     return { tokens: ownTokens, chatUrl };
   }
@@ -133,7 +140,7 @@ export function createAgentBackend(s: AgentSettings, opts: { fetch?: typeof fetc
 
     async checkAuth(signal) {
       const { tokens } = ready();
-      if (signal?.aborted) throw new McpFailure('aborted', '사용자가 요청을 중단했습니다.');
+      if (signal?.aborted) throw new AiFailure('aborted', '사용자가 요청을 중단했습니다.');
       await token(tokens, true);
     },
 
@@ -152,8 +159,8 @@ export function createAgentBackend(s: AgentSettings, opts: { fetch?: typeof fetc
             signal,
           });
         } catch (e) {
-          if (o.signal?.aborted) throw new McpFailure('aborted', '사용자가 요청을 중단했습니다.');
-          if (timeout.aborted) throw new McpFailure('timeout', `사내 Agent API 응답 시간이 초과되었습니다 (${Math.round(timeoutMs / 1000)}초).`, '사내망/VPN 연결 상태를 확인하거나, 소스 조각을 줄여 다시 시도해 주세요. 제한 시간은 AGENT_TIMEOUT_MS 로 바꿀 수 있습니다.');
+          if (o.signal?.aborted) throw new AiFailure('aborted', '사용자가 요청을 중단했습니다.');
+          if (timeout.aborted) throw new AiFailure('timeout', `사내 Agent API 응답 시간이 초과되었습니다 (${Math.round(timeoutMs / 1000)}초).`, '사내망/VPN 연결 상태를 확인하거나, 소스 조각을 줄여 다시 시도해 주세요. 제한 시간은 AGENT_TIMEOUT_MS 로 바꿀 수 있습니다.');
           throw diagnoseError(e, [...secrets, tok], o.signal);
         }
       };
@@ -170,23 +177,23 @@ export function createAgentBackend(s: AgentSettings, opts: { fetch?: typeof fetc
       try {
         text = await res.text();
       } catch (e) {
-        if (o.signal?.aborted) throw new McpFailure('aborted', '사용자가 요청을 중단했습니다.');
-        if (timeout.aborted) throw new McpFailure('timeout', `사내 Agent API 응답 시간이 초과되었습니다 (${Math.round(timeoutMs / 1000)}초).`);
+        if (o.signal?.aborted) throw new AiFailure('aborted', '사용자가 요청을 중단했습니다.');
+        if (timeout.aborted) throw new AiFailure('timeout', `사내 Agent API 응답 시간이 초과되었습니다 (${Math.round(timeoutMs / 1000)}초).`);
         throw diagnoseError(e, [...secrets, tok], o.signal);
       }
 
       if (!res.ok) {
         const st = res.status;
-        if (st === 401) throw new McpFailure('auth', '사내 Agent API 인증에 실패했습니다 (401). 새로 발급한 토큰도 거부되었습니다.', HINT_CREDENTIALS);
-        if (st === 403) throw new McpFailure('forbidden', '사내 Agent API 접근 권한이 없습니다 (403).', '이 클라이언트에 Agent API 사용 권한이 있는지 담당자에게 확인해 주세요.');
-        if (st === 404) throw new McpFailure('not_found', '사내 Agent API 주소를 찾을 수 없습니다 (404).', `${HINT_URL} 호출 경로는 DEVX_AGENT_CHAT_PATH 로 바꿀 수 있습니다.`);
-        if (st >= 500) throw new McpFailure('server', `사내 Agent API 서버 오류가 발생했습니다 (HTTP ${st}).`, '잠시 후 다시 시도해 주세요.');
+        if (st === 401) throw new AiFailure('auth', '사내 Agent API 인증에 실패했습니다 (401). 새로 발급한 토큰도 거부되었습니다.', HINT_CREDENTIALS);
+        if (st === 403) throw new AiFailure('forbidden', '사내 Agent API 접근 권한이 없습니다 (403).', '이 클라이언트에 Agent API 사용 권한이 있는지 담당자에게 확인해 주세요.');
+        if (st === 404) throw new AiFailure('not_found', '사내 Agent API 주소를 찾을 수 없습니다 (404).', `${HINT_URL} 호출 경로는 DEVX_AGENT_CHAT_PATH 로 바꿀 수 있습니다.`);
+        if (st >= 500) throw new AiFailure('server', `사내 Agent API 서버 오류가 발생했습니다 (HTTP ${st}).`, '잠시 후 다시 시도해 주세요.');
         const detail = redact(text, [...secrets, tok]).replace(/\s+/g, ' ').slice(0, 160);
-        throw new McpFailure('tool_error', `사내 Agent API 호출에 실패했습니다 (HTTP ${st})${detail ? `: ${detail}` : ''}`);
+        throw new AiFailure('tool_error', `사내 Agent API 호출에 실패했습니다 (HTTP ${st})${detail ? `: ${detail}` : ''}`);
       }
 
       const answer = extractAnswer(text).trim();
-      if (!answer) throw new McpFailure('empty', '사내 Agent API 가 빈 응답을 반환했습니다.', '응답 형식(answer 필드)이 바뀌지 않았는지, 잠시 후 다시 시도해도 같은지 확인해 주세요.');
+      if (!answer) throw new AiFailure('empty', '사내 Agent API 가 빈 응답을 반환했습니다.', '응답 형식(answer 필드)이 바뀌지 않았는지, 잠시 후 다시 시도해도 같은지 확인해 주세요.');
       return { text: answer };
     },
   };

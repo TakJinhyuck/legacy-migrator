@@ -13,13 +13,11 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"tests/**/*.test.ts\"",
     "scan": "tsx scripts/scan-cli.ts",
-    "mcp:server": "tsx scripts/mcp-server.ts",
     "dist:portable": "tsx scripts/build-portable.ts",
     "dist:verify": "tsx scripts/verify-dist.ts",
     "dist:smoke": "tsx scripts/smoke-portable.ts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
     "next": "^16.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

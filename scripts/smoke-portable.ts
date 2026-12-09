@@ -69,8 +69,8 @@ async function main() {
     const detail = await fetch(`${base}/units/${encodeURIComponent('api.OrderController.orderDetail')}`);
     check(detail.status === 200, '상세 화면');
 
-    const put = await (await post('/api/settings', 'PUT', { llmProvider: 'mcp', mcpMode: 'mock', mcpToken: 'smoke-secret-token-7777' })).json();
-    check(put.settings?.tokenMasked === '****7777' && !JSON.stringify(put).includes('smoke-secret'), '설정 저장 + 토큰 마스킹 응답');
+    const put = await (await post('/api/settings', 'PUT', { llmProvider: 'mock', agentClientSecret: 'smoke-secret-token-7777' })).json();
+    check(put.settings?.agentSecretMasked === '****7777' && !JSON.stringify(put).includes('smoke-secret'), '설정 저장 + 시크릿 마스킹 응답');
     const gen = await (await post('/api/generate', 'POST', { unitId: 'api.OrderController.orderDetail' })).json();
     check(gen.kind === 'generated' && gen.missing?.length === 0, 'Mock 설계서 생성 (5개 섹션)');
     const evil = await fetch(base + '/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: '{}' });

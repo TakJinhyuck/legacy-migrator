@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { generateReport, UnitNotFoundError } from '@/lib/analyzer/generate';
-import { McpFailure } from '@/lib/mcp/diagnose';
+import { AiFailure } from '@/lib/ai/diagnose';
 import { loadEffectiveSettings } from '@/lib/settings/store';
 import { loadMonthlySummary } from '@/lib/settings/usage';
 import { loadLatestScan } from '@/lib/store/scanStore';
@@ -17,7 +17,7 @@ interface Body {
 }
 
 /**
- * AI 전환 설계서 생성. 클라이언트 연결이 끊기거나 [중단]을 누르면 req.signal 이 MCP 호출까지 전파된다.
+ * AI 전환 설계서 생성. 클라이언트 연결이 끊기거나 [중단]을 누르면 req.signal 이 AI 호출까지 전파된다.
  * 캐시가 있으면(regenerate=false) AI 를 호출하지 않고 캐시를 돌려준다.
  */
 export async function POST(req: Request) {
@@ -41,7 +41,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ...out, usage: await loadMonthlySummary() });
   } catch (e) {
     if (e instanceof UnitNotFoundError) return NextResponse.json({ error: e.message }, { status: 404 });
-    if (e instanceof McpFailure) {
+    if (e instanceof AiFailure) {
       const status = e.code === 'aborted' ? 499 : 502;
       return NextResponse.json({ error: e.message, hint: e.hint, code: e.code, usage: await loadMonthlySummary() }, { status });
     }

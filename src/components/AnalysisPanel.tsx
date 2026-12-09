@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { assemblePrompt, type ContextFile } from '@/lib/analyzer/promptTemplate';
+import { assemblePrompt, fitPrompt, type ContextFile } from '@/lib/analyzer/promptTemplate';
 import type { ConnectionStatus } from '@/lib/settings/status';
 import type { MonthlySummary } from '@/lib/settings/usage';
 import { MarkdownView } from './MarkdownView';
@@ -35,7 +35,18 @@ export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId:
   const [tab, setTab] = useState<'report' | 'prompt'>(initialReport ? 'report' : 'prompt');
   const abortRef = useRef<AbortController | null>(null);
 
-  const prompt = useMemo(() => assemblePrompt(facts, files.filter((f) => selected.has(f.id))), [facts, files, selected]);
+  const chosen = useMemo(() => files.filter((f) => selected.has(f.id)), [files, selected]);
+  const prompt = useMemo(() => assemblePrompt(facts, chosen), [facts, chosen]);
+  // 연결 방식의 길이 제한 — 넘으면 서버가 생성 시 같은 규칙(fitPrompt)으로 소스 조각을 줄이거나 뺀다
+  const limit = status?.maxPromptChars ?? 0;
+  const fit = useMemo(() => fitPrompt(facts, chosen, limit), [facts, chosen, limit]);
+  const over = limit > 0 && prompt.length > limit;
+  const fitMark = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const t of fit.trimmed) m.set(t.id, `앞뒤만 ${t.keptLines}/${t.totalLines}행`);
+    for (const o of fit.omitted) m.set(o.id, '제외됨');
+    return m;
+  }, [fit]);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -102,7 +113,14 @@ export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId:
       setReport({ markdown: json.report.markdown, updatedAt: json.report.updatedAt, missing: json.missing ?? [] });
       setFromCache(json.kind === 'cached');
       setTab('report');
-      setInfo(json.kind === 'cached' ? '저장된 설계서를 불러왔습니다. AI 는 호출하지 않았습니다.' : '설계서를 생성해 저장했습니다.');
+      const cut = json.fit ? (json.fit.trimmed?.length ?? 0) + (json.fit.omitted?.length ?? 0) : 0;
+      setInfo(
+        json.kind === 'cached'
+          ? '저장된 설계서를 불러왔습니다. AI 는 호출하지 않았습니다.'
+          : cut
+            ? `설계서를 생성해 저장했습니다. 길이 제한 때문에 소스 조각 ${cut}개를 줄이거나 뺐습니다 (설계서 맨 위에 기록).`
+            : '설계서를 생성해 저장했습니다.',
+      );
     } catch (e) {
       if ((e as Error).name === 'AbortError') setInfo('생성을 중단했습니다. 이미 전송된 요청은 호출 기록에 "중단"으로 남습니다.');
       else setError({ message: '서버와 통신하지 못했습니다. 앱이 실행 중인지 확인해 주세요.' });
@@ -142,6 +160,7 @@ export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId:
                   <span className="block truncate text-slate-800">{f.label}</span>
                   <span className="block truncate font-mono text-[11px] text-slate-400">
                     {f.file}:{f.startLine}-{f.endLine} · {fmt(f.content.length)}자
+                    {fitMark.has(f.id) && <span className={`ml-1.5 font-sans font-semibold ${fitMark.get(f.id) === '제외됨' ? 'text-rose-600' : 'text-amber-700'}`}>· {fitMark.get(f.id)}</span>}
                   </span>
                 </span>
               </label>
@@ -151,7 +170,9 @@ export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId:
         <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
           <div>
             <div className="text-slate-400">프롬프트 길이</div>
-            <div className="text-base font-bold tabular-nums text-slate-900">{fmt(prompt.length)}자</div>
+            <div className={`text-base font-bold tabular-nums ${over ? 'text-rose-600' : 'text-slate-900'}`}>
+              {fmt(prompt.length)}자{limit > 0 && <span className="text-xs font-medium text-slate-400"> / {fmt(limit)}자</span>}
+            </div>
           </div>
           <div>
             <div className="text-slate-400">이번 달 AI 호출</div>
@@ -160,6 +181,17 @@ export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId:
             </div>
           </div>
         </div>
+        {over && (
+          <div className={`mt-2 rounded-lg px-3 py-2 text-xs ${fit.overLimit ? 'bg-rose-50 text-rose-800' : 'bg-amber-50 text-amber-900'}`}>
+            {fit.overLimit ? (
+              <>정적 분석 팩트만으로도 길이 제한({fmt(limit)}자)을 넘어 AI 로 보낼 수 없습니다. [분석 프롬프트 복사]로 나눠서 사용해 주세요.</>
+            ) : (
+              <>
+                <b>길이 제한({fmt(limit)}자)을 넘습니다.</b> AI 호출 시 SQL(XML) → Mapper·DAO → Service → Controller 순으로 남기고, 나머지는 앞뒤만 남기거나 빼서 {fmt(fit.prompt.length)}자로 맞춥니다. 줄인 내용은 설계서 맨 위에 기록됩니다. 직접 고르려면 위에서 체크를 해제하세요.
+              </>
+            )}
+          </div>
+        )}
       </section>
 
       <section className="flex flex-wrap items-center gap-2">
@@ -171,7 +203,7 @@ export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId:
           <button
             onClick={() => void run(true)}
             disabled={!canGenerate}
-            title={canGenerate ? '사내 MCP 를 다시 호출해 설계서를 새로 만듭니다' : status?.reason}
+            title={canGenerate ? 'AI 를 다시 호출해 설계서를 새로 만듭니다' : status?.reason}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-400"
           >
             다시 생성 (AI 호출)

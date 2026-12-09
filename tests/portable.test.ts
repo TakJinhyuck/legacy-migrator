@@ -71,9 +71,9 @@ describe('실행 스크립트 원본', () => {
     assert.match(js, /HOST = '127\.0\.0\.1'/);
     assert.match(js, /env\.HOSTNAME = HOST/);
   });
-  it('배포 가이드: 3단계 실행, 토큰 등록, 데이터 위치, 업데이트 보존 안내를 포함', async () => {
+  it('배포 가이드: 3단계 실행, Agent API 연결, 데이터 위치, 업데이트 보존 안내를 포함', async () => {
     const md = await readFile(path.join(dir, 'README-배포가이드.md'), 'utf8');
-    for (const s of ['3단계로 시작하기', '내 사내 MCP 토큰 등록하기', '%APPDATA%\\legacy-migrator', '~/.legacy-migrator', '통째로 새 버전 폴더로 교체', 'chmod +x 실행.command']) {
+    for (const s of ['3단계로 시작하기', '사내 Agent API 연결하기', '%APPDATA%\\legacy-migrator', '~/.legacy-migrator', '통째로 새 버전 폴더로 교체', 'chmod +x 실행.command']) {
       assert.ok(md.includes(s), s);
     }
   });
@@ -110,12 +110,11 @@ describe('배포판 검증기 (비밀값 미포함)', () => {
         await writeFile(p, '');
       }
     }
-    await cp(path.resolve('mcp.config.json'), path.join(d, 'mcp.config.json'));
     await cp(path.resolve('scanner.config.json'), path.join(d, 'scanner.config.json'));
     return d;
   }
 
-  it('저장소의 실제 mcp.config.json / scanner.config.json 으로 구성한 배포판은 통과', async () => {
+  it('저장소의 실제 scanner.config.json 으로 구성한 배포판은 통과', async () => {
     const r = await verifyDist(await cleanDist());
     assert.deepEqual(r.problems, []);
     assert.equal(r.ok, true);
@@ -131,7 +130,7 @@ describe('배포판 검증기 (비밀값 미포함)', () => {
 
   it('.env / settings.json / usage.json / workspace 가 있으면 실패', async () => {
     const d = await cleanDist();
-    await writeFile(path.join(d, '.env.local'), 'MCP_TOKEN=abc');
+    await writeFile(path.join(d, '.env.local'), 'DEVX_CLIENT_SECRET=abc');
     await writeFile(path.join(d, 'settings.json'), '{}');
     await writeFile(path.join(d, 'usage.json'), '{}');
     await mkdir(path.join(d, 'workspace', 'reports'), { recursive: true });
@@ -151,17 +150,14 @@ describe('배포판 검증기 (비밀값 미포함)', () => {
     assert.equal((await verifyDist(d, { secrets: ['short'] })).ok, true, '6자 미만 값은 오탐 방지를 위해 무시');
   });
 
-  it('Bearer 실제 값·고정 헤더·자격 증명 JSON 을 잡고, ${} 자리표시자는 허용', async () => {
+  it('Bearer 실제 값·자격 증명 JSON 을 잡고, ${} 자리표시자는 허용', async () => {
     const d = await cleanDist();
-    await writeFile(path.join(d, 'README-배포가이드.md'), 'Authorization: Bearer ${MCP_TOKEN}');
+    await writeFile(path.join(d, 'README-배포가이드.md'), 'Authorization: Bearer ${ACCESS_TOKEN}');
     assert.equal((await verifyDist(d)).ok, true);
     await writeFile(path.join(d, 'README-배포가이드.md'), 'curl -H "Authorization: Bearer abcdef1234567890XYZ"');
     assert.ok((await verifyDist(d)).problems.some((p) => p.includes('Bearer')));
     await writeFile(path.join(d, 'README-배포가이드.md'), 'ok');
-    await writeFile(path.join(d, 'mcp.config.json'), JSON.stringify({ defaultUrl: 'https://x', headers: { Authorization: 'Bearer ${MCP_TOKEN}', 'X-Api-Key': 'hardcoded-key-123456' } }));
-    assert.ok((await verifyDist(d)).problems.some((p) => p.includes('X-Api-Key')));
-    await writeFile(path.join(d, 'mcp.config.json'), '{}');
-    await writeFile(path.join(d, 'extra.json'), '{"mcpToken":"real-secret-value"}');
+    await writeFile(path.join(d, 'extra.json'), '{"agentClientSecret":"real-secret-value"}');
     assert.ok((await verifyDist(d)).problems.some((p) => p.includes('extra.json')));
   });
 

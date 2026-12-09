@@ -6,20 +6,18 @@ import { after, before, describe, it } from 'node:test';
 import { generateReport } from '../src/lib/analyzer/generate';
 import { reportFile, safeReportName, loadReport, normalizeReport, missingSections } from '../src/lib/analyzer/reportStore';
 import { REPORT_SECTIONS } from '../src/lib/analyzer/promptTemplate';
-import { failure, McpFailure } from '../src/lib/mcp/diagnose';
-import { createMockBackend } from '../src/lib/mcp/mock';
-import type { McpBackend } from '../src/lib/mcp/types';
+import { failure, AiFailure } from '../src/lib/ai/diagnose';
+import { createMockBackend } from '../src/lib/ai/mock';
+import type { LlmBackend } from '../src/lib/ai/types';
 import { scanProject, type ScanResult } from '../src/lib/scanner';
 import { DEFAULT_SCANNER_CONFIG } from '../src/lib/scanner/config';
 import { resolveSettings } from '../src/lib/settings/store';
 import { loadUsage, recordUsage } from '../src/lib/settings/usage';
-import { mergeMcpConfig } from '../src/lib/mcp/config';
 
-const mcpConfig = mergeMcpConfig({});
-const mockSettings = (extra: Parameters<typeof resolveSettings>[0] = {}) => resolveSettings({ llmProvider: 'mcp', mcpMode: 'mock', ...extra }, { env: {}, mcpConfig });
+const mockSettings = (extra: Parameters<typeof resolveSettings>[0] = {}) => resolveSettings({ llmProvider: 'mock', ...extra }, { env: {} });
 const UNIT = 'api.OrderController.orderDetail';
 
-describe('전환 설계서 생성 (Mock MCP)', () => {
+describe('전환 설계서 생성 (Mock)', () => {
   let scan: ScanResult;
   let dir: string;
   before(async () => {
@@ -35,7 +33,7 @@ describe('전환 설계서 생성 (Mock MCP)', () => {
 
   it('생성 → 5개 고정 섹션 + FC_* "DB 함수 본문 확인 필요" + 저장 + 원장 기록', async () => {
     const d = await fresh();
-    const out = await generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, mcpConfig, llm: { backend: createMockBackend({ delayMs: 1 }) } });
+    const out = await generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, llm: { backend: createMockBackend({ delayMs: 1 }) } });
     assert.equal(out.kind, 'generated');
     if (out.kind !== 'generated') return;
     for (const s of REPORT_SECTIONS) assert.ok(out.report.markdown.includes(s), s);
@@ -55,8 +53,8 @@ describe('전환 설계서 생성 (Mock MCP)', () => {
   it('이미 생성된 설계서가 있으면 재호출 없이 캐시를 돌려주고 AI 를 호출하지 않는다', async () => {
     const d = await fresh();
     let calls = 0;
-    const backend: McpBackend = { ...createMockBackend({ delayMs: 1 }), generate: async (p, o) => (calls++, createMockBackend({ delayMs: 1 }).generate(p, o)) };
-    const run = (regenerate?: boolean) => generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, mcpConfig, regenerate, llm: { backend } });
+    const backend: LlmBackend = { generate: async (p, o) => (calls++, createMockBackend({ delayMs: 1 }).generate(p, o)) };
+    const run = (regenerate?: boolean) => generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, regenerate, llm: { backend } });
     assert.equal((await run()).kind, 'generated');
     assert.equal((await run()).kind, 'cached');
     assert.equal((await run()).kind, 'cached');
@@ -69,17 +67,17 @@ describe('전환 설계서 생성 (Mock MCP)', () => {
 
   it('AI 미연결(none)이어도 캐시된 설계서는 읽을 수 있고, 새 생성은 한국어 오류', async () => {
     const d = await fresh();
-    await generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, mcpConfig, llm: { backend: createMockBackend({ delayMs: 1 }) } });
-    const none = resolveSettings({}, { env: {}, mcpConfig });
-    assert.equal((await generateReport({ scan, unitId: UNIT, settings: none, dataDir: d, mcpConfig })).kind, 'cached');
-    await assert.rejects(generateReport({ scan, unitId: 'api.CodeController.codeDetail', settings: none, dataDir: d, mcpConfig }), (e: unknown) => e instanceof McpFailure && /연결되어 있지 않/.test(e.message));
+    await generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, llm: { backend: createMockBackend({ delayMs: 1 }) } });
+    const none = resolveSettings({}, { env: {} });
+    assert.equal((await generateReport({ scan, unitId: UNIT, settings: none, dataDir: d })).kind, 'cached');
+    await assert.rejects(generateReport({ scan, unitId: 'api.CodeController.codeDetail', settings: none, dataDir: d }), (e: unknown) => e instanceof AiFailure && /연결되어 있지 않/.test(e.message));
     assert.equal((await loadUsage(d)).length, 1);
   });
 
   it('이전 호출 기록이 많아도 확인 없이 바로 생성한다 (호출 한도 없음)', async () => {
     const d = await fresh();
     for (let i = 0; i < 50; i++) await recordUsage({ unitId: `old${i}`, status: 'success', provider: 'mcp-mock' }, d);
-    const out = await generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, mcpConfig, llm: { backend: createMockBackend({ delayMs: 1 }) } });
+    const out = await generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, llm: { backend: createMockBackend({ delayMs: 1 }) } });
     assert.equal(out.kind, 'generated');
     assert.equal((await loadUsage(d)).length, 51);
   });
@@ -87,9 +85,9 @@ describe('전환 설계서 생성 (Mock MCP)', () => {
   it('[중단]: AbortSignal 로 취소하면 aborted 로 기록되고 설계서는 저장되지 않는다', async () => {
     const d = await fresh();
     const ac = new AbortController();
-    const p = generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, mcpConfig, signal: ac.signal, llm: { backend: createMockBackend({ delayMs: 5000 }) } });
+    const p = generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, signal: ac.signal, llm: { backend: createMockBackend({ delayMs: 5000 }) } });
     setTimeout(() => ac.abort(), 50);
-    await assert.rejects(p, (e: unknown) => e instanceof McpFailure && e.code === 'aborted');
+    await assert.rejects(p, (e: unknown) => e instanceof AiFailure && e.code === 'aborted');
     assert.equal(await loadReport(UNIT, d), null);
     const [e] = await loadUsage(d);
     assert.equal(e.status, 'aborted');
@@ -98,8 +96,8 @@ describe('전환 설계서 생성 (Mock MCP)', () => {
 
   it('실패: 인증 오류·서버 오류 모두 failed 와 사유 코드로 기록한다', async () => {
     const d = await fresh();
-    const failing = (code: Parameters<typeof failure>[0]): McpBackend => ({ mode: 'live', listTools: async () => [], generate: async () => Promise.reject(failure(code)) });
-    const run = (code: Parameters<typeof failure>[0]) => generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, mcpConfig, llm: { backend: failing(code) } });
+    const failing = (code: Parameters<typeof failure>[0]): LlmBackend => ({ generate: async () => Promise.reject(failure(code)) });
+    const run = (code: Parameters<typeof failure>[0]) => generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, llm: { backend: failing(code) } });
     await assert.rejects(run('auth'), /401/);
     await assert.rejects(run('server'), /서버 내부 오류/);
     const [a, b] = await loadUsage(d);
@@ -110,20 +108,20 @@ describe('전환 설계서 생성 (Mock MCP)', () => {
 
   it('섹션이 빠진 응답은 저장하되 누락 섹션을 알려준다', async () => {
     const d = await fresh();
-    const noUsage: McpBackend = { mode: 'live', listTools: async () => [], generate: async () => ({ text: '## 1. AS-IS 호출 흐름 및 유지할 핵심 비즈니스 로직\n내용' }) };
-    const out = await generateReport({ scan, unitId: 'api.CodeController.codeDetail', settings: mockSettings(), dataDir: d, mcpConfig, llm: { backend: noUsage } });
+    const noUsage: LlmBackend = { generate: async () => ({ text: '## 1. AS-IS 호출 흐름 및 유지할 핵심 비즈니스 로직\n내용' }) };
+    const out = await generateReport({ scan, unitId: 'api.CodeController.codeDetail', settings: mockSettings(), dataDir: d, llm: { backend: noUsage } });
     assert.equal(out.kind === 'generated' && out.missing.length, 4);
     assert.equal((await loadUsage(d))[0].status, 'success');
   });
 
   it('존재하지 않는 단위는 한국어 오류', async () => {
     const d = await fresh();
-    await assert.rejects(generateReport({ scan, unitId: 'api.Nope.nope', settings: mockSettings(), dataDir: d, mcpConfig }), /찾을 수 없습니다/);
+    await assert.rejects(generateReport({ scan, unitId: 'api.Nope.nope', settings: mockSettings(), dataDir: d }), /찾을 수 없습니다/);
   });
 
   it('SQL 단위(미연결 쿼리)도 생성할 수 있다', async () => {
     const d = await fresh();
-    const out = await generateReport({ scan, unitId: 'sql.order.selectMonthlyStats', settings: mockSettings(), dataDir: d, mcpConfig, llm: { backend: createMockBackend({ delayMs: 1 }) } });
+    const out = await generateReport({ scan, unitId: 'sql.order.selectMonthlyStats', settings: mockSettings(), dataDir: d, llm: { backend: createMockBackend({ delayMs: 1 }) } });
     assert.equal(out.kind, 'generated');
   });
 });
