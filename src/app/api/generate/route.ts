@@ -14,12 +14,11 @@ interface Body {
   unitId?: string;
   include?: string[];
   regenerate?: boolean;
-  confirmOverBudget?: boolean;
 }
 
 /**
  * AI 전환 설계서 생성. 클라이언트 연결이 끊기거나 [중단]을 누르면 req.signal 이 MCP 호출까지 전파된다.
- * 캐시가 있으면(regenerate=false) 토큰을 쓰지 않고 캐시를 돌려준다.
+ * 캐시가 있으면(regenerate=false) AI 를 호출하지 않고 캐시를 돌려준다.
  */
 export async function POST(req: Request) {
   const blocked = guardMutation(req);
@@ -36,18 +35,15 @@ export async function POST(req: Request) {
       unitId: body.unitId,
       include: Array.isArray(body.include) ? body.include.filter((x) => typeof x === 'string') : undefined,
       regenerate: body.regenerate === true,
-      confirmOverBudget: body.confirmOverBudget === true,
       settings,
       signal: req.signal,
     });
-    const usage = await loadMonthlySummary(settings.monthlyTokenBudget);
-    if (out.kind === 'confirm') return NextResponse.json({ ...out, usage }, { status: 409 });
-    return NextResponse.json({ ...out, usage });
+    return NextResponse.json({ ...out, usage: await loadMonthlySummary() });
   } catch (e) {
     if (e instanceof UnitNotFoundError) return NextResponse.json({ error: e.message }, { status: 404 });
     if (e instanceof McpFailure) {
       const status = e.code === 'aborted' ? 499 : 502;
-      return NextResponse.json({ error: e.message, hint: e.hint, code: e.code, usage: await loadMonthlySummary(settings.monthlyTokenBudget) }, { status });
+      return NextResponse.json({ error: e.message, hint: e.hint, code: e.code, usage: await loadMonthlySummary() }, { status });
     }
     console.error('[generate] 실패', (e as Error).name);
     return NextResponse.json({ error: '설계서 생성 중 예기치 않은 오류가 발생했습니다.' }, { status: 500 });

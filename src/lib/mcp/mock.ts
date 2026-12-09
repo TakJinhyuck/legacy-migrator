@@ -3,7 +3,6 @@
  * 프롬프트 안의 [정적 분석 팩트]만 규칙 기반으로 재구성한 "예시" 설계서를 돌려주며, 실제 AI 분석이 아니다.
  */
 import { REPORT_SECTIONS } from '../analyzer/promptTemplate';
-import { estimateTokens } from '../settings/tokenEstimate';
 import { failure } from './diagnose';
 import type { GenerateOptions, GenerateOutput, McpBackend } from './types';
 
@@ -111,8 +110,7 @@ export function createMockBackend(opts: { delayMs?: number } = {}): McpBackend {
     },
     async generate(prompt: string, o: GenerateOptions = {}): Promise<GenerateOutput> {
       await sleep(delay, o.signal);
-      const text = buildMockReport(prompt);
-      return { text, usage: { inputTokens: estimateTokens(prompt), outputTokens: estimateTokens(text) } };
+      return { text: buildMockReport(prompt) };
     },
   };
 }

@@ -3,10 +3,8 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { assemblePrompt, type ContextFile } from '@/lib/analyzer/promptTemplate';
-import { projectBudget } from '@/lib/settings/budget';
 import type { ConnectionStatus } from '@/lib/settings/status';
 import type { MonthlySummary } from '@/lib/settings/usage';
-import { estimateCall } from '@/lib/settings/tokenEstimate';
 import { MarkdownView } from './MarkdownView';
 import { LocalTime } from './LocalTime';
 
@@ -16,21 +14,13 @@ export interface ReportView {
   missing: string[];
 }
 
-interface ConfirmInfo {
-  level: 'warn' | 'over';
-  percent: number;
-  used: number;
-  budget: number;
-  regenerate: boolean;
-}
-
 const fmt = (n: number) => n.toLocaleString('ko-KR');
 
 /**
  * 우측 분석 패널
- * - 컨텍스트 파일 선택 → 프롬프트·예상 입력 토큰 실시간 갱신
- * - [분석 프롬프트 복사]는 토큰을 쓰지 않는다 (AI 미연결이어도 100% 동작)
- * - 저장된 설계서가 있으면 재호출 없이 캐시를 표시하고, 명시적 [다시 생성]에서만 토큰을 사용한다
+ * - 컨텍스트 파일 선택 → 프롬프트 실시간 갱신
+ * - [분석 프롬프트 복사]는 AI 를 호출하지 않는다 (AI 미연결이어도 100% 동작)
+ * - 저장된 설계서가 있으면 재호출 없이 캐시를 표시하고, 명시적 [다시 생성]에서만 AI 를 다시 호출한다
  */
 export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId: string; facts: string; files: ContextFile[]; initialReport: ReportView | null }) {
   const [selected, setSelected] = useState<Set<string>>(() => new Set(files.map((f) => f.id)));
@@ -42,13 +32,10 @@ export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId:
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<{ message: string; hint?: string } | null>(null);
   const [info, setInfo] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<ConfirmInfo | null>(null);
   const [tab, setTab] = useState<'report' | 'prompt'>(initialReport ? 'report' : 'prompt');
   const abortRef = useRef<AbortController | null>(null);
 
   const prompt = useMemo(() => assemblePrompt(facts, files.filter((f) => selected.has(f.id))), [facts, files, selected]);
-  const estimate = useMemo(() => estimateCall(prompt), [prompt]);
-  const projected = usage ? projectBudget(usage, estimate.totalTokens) : null;
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -93,26 +80,21 @@ export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId:
     setTimeout(() => setCopied('idle'), 2500);
   }
 
-  async function run(regenerate: boolean, confirmOverBudget: boolean) {
+  async function run(regenerate: boolean) {
     const ac = new AbortController();
     abortRef.current = ac;
     setGenerating(true);
     setError(null);
     setInfo(null);
-    setConfirm(null);
     try {
       const res = await fetch('/api/generate', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ unitId, include: [...selected], regenerate, confirmOverBudget }),
+        body: JSON.stringify({ unitId, include: [...selected], regenerate }),
         signal: ac.signal,
       });
       const json = await res.json();
       if (json.usage) setUsage(json.usage);
-      if (res.status === 409 && json.kind === 'confirm') {
-        setConfirm({ level: json.level, percent: json.percent, used: json.used, budget: json.budget, regenerate });
-        return;
-      }
       if (!res.ok) {
         setError({ message: json.error ?? '설계서 생성에 실패했습니다.', hint: json.hint });
         return;
@@ -120,9 +102,9 @@ export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId:
       setReport({ markdown: json.report.markdown, updatedAt: json.report.updatedAt, missing: json.missing ?? [] });
       setFromCache(json.kind === 'cached');
       setTab('report');
-      setInfo(json.kind === 'cached' ? '저장된 설계서를 불러왔습니다. 토큰은 사용하지 않았습니다.' : '설계서를 생성해 저장했습니다.');
+      setInfo(json.kind === 'cached' ? '저장된 설계서를 불러왔습니다. AI 는 호출하지 않았습니다.' : '설계서를 생성해 저장했습니다.');
     } catch (e) {
-      if ((e as Error).name === 'AbortError') setInfo('생성을 중단했습니다. 이미 전송된 요청의 토큰은 사용 기록에 추정치로 남습니다.');
+      if ((e as Error).name === 'AbortError') setInfo('생성을 중단했습니다. 이미 전송된 요청은 호출 기록에 "중단"으로 남습니다.');
       else setError({ message: '서버와 통신하지 못했습니다. 앱이 실행 중인지 확인해 주세요.' });
     } finally {
       abortRef.current = null;
@@ -166,28 +148,18 @@ export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId:
             </li>
           ))}
         </ul>
-        <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+        <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
           <div>
-            <div className="text-slate-400">예상 입력 토큰</div>
-            <div className="text-base font-bold tabular-nums text-slate-900">≈ {fmt(estimate.inputTokens)}</div>
+            <div className="text-slate-400">프롬프트 길이</div>
+            <div className="text-base font-bold tabular-nums text-slate-900">{fmt(prompt.length)}자</div>
           </div>
           <div>
-            <div className="text-slate-400">예상 출력 토큰</div>
-            <div className="text-base font-bold tabular-nums text-slate-700">≈ {fmt(estimate.outputTokens)}</div>
-          </div>
-          <div>
-            <div className="text-slate-400">이번 달 사용</div>
+            <div className="text-slate-400">이번 달 AI 호출</div>
             <div className="text-base font-bold tabular-nums text-slate-700">
-              {usage ? `${fmt(usage.totalTokens)}${usage.percent !== null ? ` (${usage.percent}%)` : ''}` : '-'}
+              {usage ? `${usage.calls}회` : '-'}
             </div>
           </div>
         </div>
-        <p className="mt-1.5 text-[11px] text-slate-400">길이 기반 추정치이며 실제와 다를 수 있습니다. 프롬프트 {fmt(prompt.length)}자.</p>
-        {projected && projected.level !== 'none' && projected.level !== 'ok' && (
-          <p className={`mt-2 rounded-md px-3 py-2 text-xs ${projected.level === 'over' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-800'}`}>
-            {projected.level === 'over' ? '이번 호출을 실행하면 월간 한도를 초과합니다' : '이번 호출을 실행하면 월간 한도의 80%를 넘습니다'} (예상 {projected.percent}%). 생성 전에 한 번 더 확인합니다.
-          </p>
-        )}
       </section>
 
       <section className="flex flex-wrap items-center gap-2">
@@ -197,16 +169,16 @@ export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId:
           </button>
         ) : report ? (
           <button
-            onClick={() => void run(true, false)}
+            onClick={() => void run(true)}
             disabled={!canGenerate}
-            title={canGenerate ? '토큰을 사용해 설계서를 다시 생성합니다' : status?.reason}
+            title={canGenerate ? '사내 MCP 를 다시 호출해 설계서를 새로 만듭니다' : status?.reason}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-400"
           >
-            다시 생성 (토큰 사용)
+            다시 생성 (AI 호출)
           </button>
         ) : (
           <button
-            onClick={() => void run(false, false)}
+            onClick={() => void run(false)}
             disabled={!canGenerate}
             title={canGenerate ? undefined : status?.reason}
             className="rounded-lg bg-sky-600 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
@@ -229,26 +201,10 @@ export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId:
       )}
       {status?.tone === 'warn' && (
         <p className="text-xs text-amber-700">
-          Live 모드인데 토큰이 없습니다. <Link href="/settings" className="underline">설정</Link>에서 개인 토큰을 등록해 주세요.
+          Live 모드인데 인증 토큰이 없습니다. <Link href="/settings" className="underline">설정</Link>에서 개인 인증 토큰을 등록해 주세요.
         </p>
       )}
 
-      {confirm && (
-        <div className={`rounded-xl border p-4 text-sm ${confirm.level === 'over' ? 'border-rose-300 bg-rose-50' : 'border-amber-300 bg-amber-50'}`}>
-          <p className="font-semibold">{confirm.level === 'over' ? '월간 토큰 한도를 초과하게 됩니다.' : '월간 토큰 한도의 80%를 넘게 됩니다.'}</p>
-          <p className="mt-1 text-slate-700">
-            지금까지 약 {fmt(confirm.used)} / {fmt(confirm.budget)} 토큰 사용 · 이번 호출 포함 시 예상 {confirm.percent}%
-          </p>
-          <div className="mt-3 flex gap-2">
-            <button onClick={() => void run(confirm.regenerate, true)} className="rounded-lg bg-slate-900 px-3 py-1.5 text-white hover:bg-slate-700">
-              계속 생성
-            </button>
-            <button onClick={() => setConfirm(null)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-700">
-              취소
-            </button>
-          </div>
-        </div>
-      )}
       {error && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
           <p className="font-medium">{error.message}</p>

@@ -49,10 +49,10 @@ describe('전환 설계서 생성 (Mock MCP)', () => {
     assert.equal(ledger.length, 1);
     assert.equal(ledger[0].status, 'success');
     assert.equal(ledger[0].unitId, UNIT);
-    assert.ok(ledger[0].inputTokens > 500 && ledger[0].outputTokens > 100);
+    assert.deepEqual(Object.keys(ledger[0]).sort(), ['at', 'provider', 'status', 'unitId'], '토큰 수 등 추정치는 기록하지 않는다');
   });
 
-  it('이미 생성된 설계서가 있으면 재호출 없이 캐시를 돌려주고 토큰을 쓰지 않는다', async () => {
+  it('이미 생성된 설계서가 있으면 재호출 없이 캐시를 돌려주고 AI 를 호출하지 않는다', async () => {
     const d = await fresh();
     let calls = 0;
     const backend: McpBackend = { ...createMockBackend({ delayMs: 1 }), generate: async (p, o) => (calls++, createMockBackend({ delayMs: 1 }).generate(p, o)) };
@@ -76,27 +76,12 @@ describe('전환 설계서 생성 (Mock MCP)', () => {
     assert.equal((await loadUsage(d)).length, 1);
   });
 
-  it('예산 80%/100% 에 도달하면 확인 없이는 호출하지 않는다', async () => {
+  it('이전 호출 기록이 많아도 확인 없이 바로 생성한다 (호출 한도 없음)', async () => {
     const d = await fresh();
-    await recordUsage({ unitId: 'old', inputTokens: 60000, outputTokens: 10000, estimated: false, status: 'success', provider: 'mcp-mock' }, d);
-    let calls = 0;
-    const backend: McpBackend = { ...createMockBackend({ delayMs: 1 }), generate: async (p, o) => (calls++, createMockBackend({ delayMs: 1 }).generate(p, o)) };
-    const base = { scan, unitId: UNIT, dataDir: d, mcpConfig, llm: { backend } };
-
-    const warn = await generateReport({ ...base, settings: mockSettings({ monthlyTokenBudget: 90000 }) });
-    assert.equal(warn.kind, 'confirm');
-    if (warn.kind === 'confirm') {
-      assert.equal(warn.level, 'warn');
-      assert.equal(warn.used, 70000);
-      assert.ok(warn.estimate.inputTokens > 0);
-    }
-    const over = await generateReport({ ...base, settings: mockSettings({ monthlyTokenBudget: 72000 }) });
-    assert.equal(over.kind === 'confirm' && over.level, 'over');
-    assert.equal(calls, 0);
-
-    const ok = await generateReport({ ...base, settings: mockSettings({ monthlyTokenBudget: 72000 }), confirmOverBudget: true });
-    assert.equal(ok.kind, 'generated');
-    assert.equal(calls, 1);
+    for (let i = 0; i < 50; i++) await recordUsage({ unitId: `old${i}`, status: 'success', provider: 'mcp-mock' }, d);
+    const out = await generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, mcpConfig, llm: { backend: createMockBackend({ delayMs: 1 }) } });
+    assert.equal(out.kind, 'generated');
+    assert.equal((await loadUsage(d)).length, 51);
   });
 
   it('[중단]: AbortSignal 로 취소하면 aborted 로 기록되고 설계서는 저장되지 않는다', async () => {
@@ -108,33 +93,27 @@ describe('전환 설계서 생성 (Mock MCP)', () => {
     assert.equal(await loadReport(UNIT, d), null);
     const [e] = await loadUsage(d);
     assert.equal(e.status, 'aborted');
-    assert.equal(e.outputTokens, 0);
-    assert.ok(e.estimated);
+    assert.equal(e.reason, 'aborted');
   });
 
-  it('실패: 인증 오류는 failed 로 기록하되 토큰 0, 서버 오류는 입력 추정치 기록', async () => {
+  it('실패: 인증 오류·서버 오류 모두 failed 와 사유 코드로 기록한다', async () => {
     const d = await fresh();
     const failing = (code: Parameters<typeof failure>[0]): McpBackend => ({ mode: 'live', listTools: async () => [], generate: async () => Promise.reject(failure(code)) });
     const run = (code: Parameters<typeof failure>[0]) => generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, mcpConfig, llm: { backend: failing(code) } });
     await assert.rejects(run('auth'), /401/);
     await assert.rejects(run('server'), /서버 내부 오류/);
     const [a, b] = await loadUsage(d);
-    assert.deepEqual([a.status, a.inputTokens, a.reason], ['failed', 0, 'auth']);
+    assert.deepEqual([a.status, a.reason], ['failed', 'auth']);
     assert.deepEqual([b.status, b.reason], ['failed', 'server']);
-    assert.ok(b.inputTokens > 0);
     assert.equal(await loadReport(UNIT, d), null);
   });
 
-  it('응답 usage 가 있으면 그 값을, 없으면 길이 기반 추정(estimated)을 기록한다', async () => {
+  it('섹션이 빠진 응답은 저장하되 누락 섹션을 알려준다', async () => {
     const d = await fresh();
-    const withUsage: McpBackend = { mode: 'live', listTools: async () => [], generate: async () => ({ text: REPORT_SECTIONS.join('\n\n'), usage: { inputTokens: 4321, outputTokens: 876 } }) };
-    await generateReport({ scan, unitId: UNIT, settings: mockSettings(), dataDir: d, mcpConfig, llm: { backend: withUsage } });
     const noUsage: McpBackend = { mode: 'live', listTools: async () => [], generate: async () => ({ text: '## 1. AS-IS 호출 흐름 및 유지할 핵심 비즈니스 로직\n내용' }) };
     const out = await generateReport({ scan, unitId: 'api.CodeController.codeDetail', settings: mockSettings(), dataDir: d, mcpConfig, llm: { backend: noUsage } });
-    const [u1, u2] = await loadUsage(d);
-    assert.deepEqual([u1.inputTokens, u1.outputTokens, u1.estimated], [4321, 876, false]);
-    assert.equal(u2.estimated, true);
     assert.equal(out.kind === 'generated' && out.missing.length, 4);
+    assert.equal((await loadUsage(d))[0].status, 'success');
   });
 
   it('존재하지 않는 단위는 한국어 오류', async () => {

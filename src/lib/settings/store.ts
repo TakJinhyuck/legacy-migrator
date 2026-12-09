@@ -8,7 +8,8 @@ import { loadMcpConfig, type McpConfig } from '../mcp/config';
 import { getUserDataDir } from '../paths';
 import { readJsonOrNull, writeJsonAtomic } from '../store/json';
 
-export type LlmProvider = 'none' | 'mcp' | 'ollama';
+/** none = 정적 분석 전용(프롬프트 복사), mcp = 사내 MCP 로 설계서 생성 */
+export type LlmProvider = 'none' | 'mcp';
 export type McpMode = 'mock' | 'live';
 
 /** 파일에 저장되는 형태: 지정한 항목만 존재 */
@@ -18,9 +19,6 @@ export interface StoredSettings {
   mcpUrl?: string;
   mcpUserId?: string;
   mcpToken?: string;
-  monthlyTokenBudget?: number;
-  ollamaUrl?: string;
-  ollamaModel?: string;
 }
 
 export type SettingSource = 'personal' | 'env' | 'default';
@@ -31,10 +29,7 @@ export interface EffectiveSettings {
   mcpUrl: string;
   mcpUserId: string;
   mcpToken: string;
-  monthlyTokenBudget: number | null;
-  ollamaUrl: string;
-  ollamaModel: string;
-  sources: Record<'llmProvider' | 'mcpMode' | 'mcpUrl' | 'mcpUserId' | 'mcpToken' | 'monthlyTokenBudget', SettingSource>;
+  sources: Record<'llmProvider' | 'mcpMode' | 'mcpUrl' | 'mcpUserId' | 'mcpToken', SettingSource>;
 }
 
 /** 브라우저에 내려주는 형태 — 토큰 원문 없음 */
@@ -46,15 +41,10 @@ export interface PublicSettings {
   mcpUserId: string;
   hasToken: boolean;
   tokenMasked: string;
-  monthlyTokenBudget: number | null;
-  ollamaUrl: string;
-  ollamaModel: string;
   sources: EffectiveSettings['sources'];
 }
 
 export const SETTINGS_FILE = 'settings.json';
-export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
-export const DEFAULT_OLLAMA_MODEL = 'llama3.1';
 
 export class SettingsError extends Error {
   constructor(message: string) {
@@ -73,7 +63,7 @@ export function maskToken(token: string): string {
 }
 
 function isProvider(v: unknown): v is LlmProvider {
-  return v === 'none' || v === 'mcp' || v === 'ollama';
+  return v === 'none' || v === 'mcp';
 }
 function isMode(v: unknown): v is McpMode {
   return v === 'mock' || v === 'live';
@@ -83,12 +73,12 @@ export async function loadStoredSettings(dataDir?: string): Promise<StoredSettin
   const raw = await readJsonOrNull<Record<string, unknown>>(settingsFile(dataDir));
   if (!raw || typeof raw !== 'object') return {};
   const out: StoredSettings = {};
+  // 이전 버전의 'ollama' 등 지원하지 않는 값은 무시한다 (→ 환경변수 또는 정적 분석 전용)
   if (isProvider(raw.llmProvider)) out.llmProvider = raw.llmProvider;
   if (isMode(raw.mcpMode)) out.mcpMode = raw.mcpMode;
-  for (const k of ['mcpUrl', 'mcpUserId', 'mcpToken', 'ollamaUrl', 'ollamaModel'] as const) {
+  for (const k of ['mcpUrl', 'mcpUserId', 'mcpToken'] as const) {
     if (typeof raw[k] === 'string' && (raw[k] as string).trim()) out[k] = (raw[k] as string).trim();
   }
-  if (typeof raw.monthlyTokenBudget === 'number' && raw.monthlyTokenBudget > 0) out.monthlyTokenBudget = Math.floor(raw.monthlyTokenBudget);
   return out;
 }
 
@@ -107,23 +97,18 @@ export function resolveSettings(stored: StoredSettings, deps: ResolveDeps = {}):
   };
   const envProvider = env.LLM_PROVIDER?.trim().toLowerCase();
   const envMode = env.MCP_MODE?.trim().toLowerCase();
-  const envBudget = Number(env.MONTHLY_TOKEN_BUDGET);
   const [llmProvider, sProvider] = pick<LlmProvider>(stored.llmProvider, isProvider(envProvider) ? envProvider : undefined, 'none');
   const [mcpMode, sMode] = pick<McpMode>(stored.mcpMode, isMode(envMode) ? envMode : undefined, 'mock');
   const [mcpUrl, sUrl] = pick<string>(stored.mcpUrl, env.MCP_URL?.trim(), cfg.defaultUrl);
   const [mcpUserId, sUser] = pick<string>(stored.mcpUserId, env.MCP_USER_ID?.trim(), '');
   const [mcpToken, sToken] = pick<string>(stored.mcpToken, env.MCP_TOKEN?.trim(), '');
-  const [budget, sBudget] = pick<number | null>(stored.monthlyTokenBudget, Number.isFinite(envBudget) && envBudget > 0 ? Math.floor(envBudget) : undefined, null);
   return {
     llmProvider,
     mcpMode,
     mcpUrl,
     mcpUserId,
     mcpToken,
-    monthlyTokenBudget: budget,
-    ollamaUrl: stored.ollamaUrl ?? env.OLLAMA_URL?.trim() ?? DEFAULT_OLLAMA_URL,
-    ollamaModel: stored.ollamaModel ?? env.OLLAMA_MODEL?.trim() ?? DEFAULT_OLLAMA_MODEL,
-    sources: { llmProvider: sProvider, mcpMode: sMode, mcpUrl: sUrl, mcpUserId: sUser, mcpToken: sToken, monthlyTokenBudget: sBudget },
+    sources: { llmProvider: sProvider, mcpMode: sMode, mcpUrl: sUrl, mcpUserId: sUser, mcpToken: sToken },
   };
 }
 
@@ -141,9 +126,6 @@ export function toPublicSettings(eff: EffectiveSettings, deps: ResolveDeps = {})
     mcpUserId: eff.mcpUserId,
     hasToken: !!eff.mcpToken,
     tokenMasked: maskToken(eff.mcpToken),
-    monthlyTokenBudget: eff.monthlyTokenBudget,
-    ollamaUrl: eff.ollamaUrl,
-    ollamaModel: eff.ollamaModel,
     sources: eff.sources,
   };
 }
@@ -156,9 +138,6 @@ export interface SettingsPatch {
   mcpUserId?: string;
   mcpToken?: string;
   clearToken?: boolean;
-  monthlyTokenBudget?: number | string | null;
-  ollamaUrl?: string;
-  ollamaModel?: string;
 }
 
 export function validateUrl(url: string, label: string): string {
@@ -175,21 +154,21 @@ export function validateUrl(url: string, label: string): string {
 export async function saveSettings(rawPatch: SettingsPatch, dataDir: string = getUserDataDir()): Promise<StoredSettings> {
   const cur = await loadStoredSettings(dataDir);
   const next: StoredSettings = { ...cur };
-  // JSON 의 null / 문자열이 아닌 값은 "변경 없음"으로 취급한다 (monthlyTokenBudget 의 null 은 "해제").
+  // JSON 의 null / 문자열이 아닌 값은 "변경 없음"으로 취급한다.
   const patch: SettingsPatch = { ...rawPatch };
-  for (const k of ['llmProvider', 'mcpMode', 'mcpUrl', 'mcpUserId', 'mcpToken', 'ollamaUrl', 'ollamaModel'] as const) {
+  for (const k of ['llmProvider', 'mcpMode', 'mcpUrl', 'mcpUserId', 'mcpToken'] as const) {
     if (typeof patch[k] !== 'string') delete patch[k];
   }
 
   if (patch.llmProvider !== undefined) {
-    if (!isProvider(patch.llmProvider)) throw new SettingsError('연결 방식은 none / mcp / ollama 중 하나여야 합니다.');
+    if (!isProvider(patch.llmProvider)) throw new SettingsError('연결 방식은 none(정적 분석 전용) / mcp(사내 MCP) 중 하나여야 합니다.');
     next.llmProvider = patch.llmProvider;
   }
   if (patch.mcpMode !== undefined) {
     if (!isMode(patch.mcpMode)) throw new SettingsError('MCP 모드는 mock / live 중 하나여야 합니다.');
     next.mcpMode = patch.mcpMode;
   }
-  const setStr = (k: 'mcpUrl' | 'mcpUserId' | 'ollamaUrl' | 'ollamaModel', v: string | undefined, urlLabel?: string) => {
+  const setStr = (k: 'mcpUrl' | 'mcpUserId', v: string | undefined, urlLabel?: string) => {
     if (v === undefined) return;
     const t = v.trim();
     if (!t) delete next[k];
@@ -197,8 +176,6 @@ export async function saveSettings(rawPatch: SettingsPatch, dataDir: string = ge
   };
   setStr('mcpUrl', patch.mcpUrl, '사내 MCP URL');
   setStr('mcpUserId', patch.mcpUserId);
-  setStr('ollamaUrl', patch.ollamaUrl, 'Ollama URL');
-  setStr('ollamaModel', patch.ollamaModel);
 
   if (patch.clearToken) delete next.mcpToken;
   else if (typeof patch.mcpToken === 'string' && patch.mcpToken.trim()) {
@@ -207,14 +184,6 @@ export async function saveSettings(rawPatch: SettingsPatch, dataDir: string = ge
     next.mcpToken = t;
   }
 
-  if (patch.monthlyTokenBudget !== undefined) {
-    if (patch.monthlyTokenBudget === null || patch.monthlyTokenBudget === '') delete next.monthlyTokenBudget;
-    else {
-      const n = Number(patch.monthlyTokenBudget);
-      if (!Number.isFinite(n) || n <= 0) throw new SettingsError('월간 토큰 한도는 0보다 큰 숫자여야 합니다.');
-      next.monthlyTokenBudget = Math.floor(n);
-    }
-  }
   await writeJsonAtomic(settingsFile(dataDir), next, 0o600);
   return next;
 }

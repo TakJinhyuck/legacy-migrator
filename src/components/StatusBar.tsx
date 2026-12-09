@@ -13,9 +13,8 @@ interface StatusPayload {
 
 const DOT = { none: 'bg-slate-400', ok: 'bg-emerald-500', warn: 'bg-amber-500' } as const;
 const PILL = { none: 'bg-slate-100 text-slate-700', ok: 'bg-emerald-50 text-emerald-800', warn: 'bg-amber-50 text-amber-800' } as const;
-const USAGE_TONE = { none: 'bg-slate-100 text-slate-600', ok: 'bg-slate-100 text-slate-700', warn: 'bg-amber-100 text-amber-800', over: 'bg-rose-100 text-rose-700' } as const;
 
-/** 상단 바: 연결 상태 배지 + 이번 달 사용량 배지 + 설정 링크. 'lm:status-changed' 이벤트로 갱신된다. */
+/** 상단 바: 연결 상태 배지 + 이번 달 AI 호출 횟수 배지 + 설정 링크. 'lm:status-changed' 이벤트로 갱신된다. */
 export function StatusBar() {
   const [data, setData] = useState<StatusPayload | null>(null);
 
@@ -44,8 +43,8 @@ export function StatusBar() {
           </span>
           <Link
             href="/settings"
-            className={`rounded-full px-3 py-1 text-xs font-medium ${USAGE_TONE[data.usage.level]}`}
-            title="예상 사용 토큰은 길이 기반 추정치(또는 응답 usage)의 합계입니다. 설정에서 월간 한도를 지정할 수 있습니다."
+            className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700"
+            title="이번 달 AI 호출 횟수입니다 (성공·중단·실패 포함)."
           >
             {usageBadgeText(data.usage)}
           </Link>

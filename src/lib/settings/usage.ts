@@ -1,26 +1,30 @@
 /**
- * 로컬 사용량 원장 (usage.json, 사용자 데이터 홈).
- * 프롬프트 원문과 토큰 비밀값은 절대 기록하지 않는다 — 일시·대상 ID·토큰 수·결과만 남긴다.
+ * 로컬 AI 호출 기록 (usage.json, 사용자 데이터 홈).
+ * 사내 MCP 의 실제 과금 단위를 알 수 없으므로 토큰 수는 기록하지 않는다 — 일시·대상 ID·결과·연결 방식만 남긴다.
+ * 프롬프트 원문과 인증 정보는 절대 기록하지 않는다.
  */
 import path from 'node:path';
 import { getUserDataDir } from '../paths';
 import { readJsonOrNull, writeJsonAtomic } from '../store/json';
-import { levelFor, type MonthlySummary } from './budget';
-
-export { estimateCall, estimateTokens, DEFAULT_MAX_OUTPUT_TOKENS } from './tokenEstimate';
-export { levelFor, projectBudget, type BudgetLevel, type MonthlySummary } from './budget';
 
 export type UsageStatus = 'success' | 'aborted' | 'failed';
+
+/** 이번 달 AI 호출 요약 */
+export interface MonthlySummary {
+  /** YYYY-MM (로컬 시간) */
+  month: string;
+  /** AI 호출 시도 횟수 (성공·중단·실패 포함) */
+  calls: number;
+  success: number;
+  aborted: number;
+  failed: number;
+}
 
 export interface UsageEntry {
   /** ISO 시각 */
   at: string;
   /** 대상 API/SQL 단위 ID (예: api.OrderController.orderList) */
   unitId: string;
-  inputTokens: number;
-  outputTokens: number;
-  /** true 면 응답 usage 가 아닌 길이 기반 추정치 */
-  estimated: boolean;
   status: UsageStatus;
   provider: string;
   /** 실패 사유 코드(비밀값 아님). 예: auth, timeout */
@@ -33,6 +37,7 @@ interface UsageFile {
 }
 
 const MAX_ENTRIES = 5000;
+const STATUSES: readonly UsageStatus[] = ['success', 'aborted', 'failed'];
 
 export function usageFile(dataDir: string = getUserDataDir()): string {
   return path.join(dataDir, 'usage.json');
@@ -42,9 +47,23 @@ export function monthKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
+/** 알려진 필드만 남긴다 (이전 버전이 남긴 토큰 수 등은 버린다). */
+function toEntry(raw: unknown): UsageEntry | null {
+  const r = raw as Partial<UsageEntry> | null;
+  if (!r || typeof r.at !== 'string' || typeof r.unitId !== 'string' || !STATUSES.includes(r.status as UsageStatus)) return null;
+  return {
+    at: r.at,
+    unitId: r.unitId,
+    status: r.status as UsageStatus,
+    provider: typeof r.provider === 'string' ? r.provider : '',
+    ...(typeof r.reason === 'string' && r.reason ? { reason: r.reason } : {}),
+  };
+}
+
 export async function loadUsage(dataDir?: string): Promise<UsageEntry[]> {
   const f = await readJsonOrNull<UsageFile>(usageFile(dataDir));
-  return Array.isArray(f?.entries) ? f!.entries : [];
+  if (!Array.isArray(f?.entries)) return [];
+  return f!.entries.map(toEntry).filter((e): e is UsageEntry => e !== null);
 }
 
 // 같은 프로세스 내 동시 기록 직렬화
@@ -54,9 +73,6 @@ export function recordUsage(entry: Omit<UsageEntry, 'at'> & { at?: string }, dat
   const full: UsageEntry = {
     at: entry.at ?? new Date().toISOString(),
     unitId: entry.unitId,
-    inputTokens: Math.max(0, Math.round(entry.inputTokens)),
-    outputTokens: Math.max(0, Math.round(entry.outputTokens)),
-    estimated: entry.estimated,
     status: entry.status,
     provider: entry.provider,
     ...(entry.reason ? { reason: entry.reason } : {}),
@@ -76,28 +92,18 @@ export async function resetUsage(dataDir?: string): Promise<void> {
   await writeJsonAtomic(usageFile(dataDir), { version: 1, entries: [] } satisfies UsageFile);
 }
 
-export function summarizeMonth(entries: UsageEntry[], budget: number | null, now: Date = new Date()): MonthlySummary {
+export function summarizeMonth(entries: UsageEntry[], now: Date = new Date()): MonthlySummary {
   const key = monthKey(now);
   const mine = entries.filter((e) => monthKey(new Date(e.at)) === key);
-  const s: MonthlySummary = {
+  return {
     month: key,
     calls: mine.length,
     success: mine.filter((e) => e.status === 'success').length,
     aborted: mine.filter((e) => e.status === 'aborted').length,
     failed: mine.filter((e) => e.status === 'failed').length,
-    inputTokens: mine.reduce((a, e) => a + e.inputTokens, 0),
-    outputTokens: mine.reduce((a, e) => a + e.outputTokens, 0),
-    totalTokens: 0,
-    budget,
-    percent: null,
-    level: 'none',
   };
-  s.totalTokens = s.inputTokens + s.outputTokens;
-  if (budget && budget > 0) s.percent = Math.round((s.totalTokens / budget) * 1000) / 10;
-  s.level = levelFor(s.percent);
-  return s;
 }
 
-export async function loadMonthlySummary(budget: number | null, dataDir?: string, now?: Date): Promise<MonthlySummary> {
-  return summarizeMonth(await loadUsage(dataDir), budget, now);
+export async function loadMonthlySummary(dataDir?: string, now?: Date): Promise<MonthlySummary> {
+  return summarizeMonth(await loadUsage(dataDir), now);
 }
