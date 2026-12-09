@@ -37,12 +37,17 @@ export function SettingsForm() {
   const [recent, setRecent] = useState<UsageEntry[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [provider, setProvider] = useState<'none' | 'mcp'>('none');
+  const [provider, setProvider] = useState<'none' | 'mcp' | 'agent'>('none');
   const [mode, setMode] = useState<'mock' | 'live'>('mock');
   const [url, setUrl] = useState('');
   const [userId, setUserId] = useState('');
   const [token, setToken] = useState('');
   const [clearToken, setClearToken] = useState(false);
+  const [agentUrl, setAgentUrl] = useState('');
+  const [agentClientId, setAgentClientId] = useState('');
+  const [agentUser, setAgentUser] = useState('');
+  const [agentSecret, setAgentSecret] = useState('');
+  const [clearAgentSecret, setClearAgentSecret] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -58,6 +63,11 @@ export function SettingsForm() {
     setUserId(s.settings.mcpUserId);
     setToken('');
     setClearToken(false);
+    setAgentUrl(s.settings.agentUrl);
+    setAgentClientId(s.settings.agentClientId);
+    setAgentUser(s.settings.agentUser);
+    setAgentSecret('');
+    setClearAgentSecret(false);
   }, []);
 
   const loadUsage = useCallback(async () => {
@@ -84,6 +94,10 @@ export function SettingsForm() {
     mcpUrl: url === snap?.settings.mcpUrlDefault ? '' : url,
     mcpUserId: userId,
     mcpToken: token,
+    agentUrl,
+    agentClientId,
+    agentUser,
+    agentClientSecret: agentSecret,
   });
 
   async function save() {
@@ -93,12 +107,12 @@ export function SettingsForm() {
       const res = await fetch('/api/settings', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...body(), clearToken }),
+        body: JSON.stringify({ ...body(), clearToken, clearAgentSecret }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? '저장에 실패했습니다.');
       apply(json);
-      setMsg({ tone: 'ok', text: '저장했습니다. 인증 토큰은 이 PC 의 사용자 데이터 폴더에만 저장됩니다.' });
+      setMsg({ tone: 'ok', text: '저장했습니다. 인증 토큰·Client Secret 은 이 PC 의 사용자 데이터 폴더에만 저장됩니다.' });
       window.dispatchEvent(new Event('lm:status-changed'));
     } catch (e) {
       setMsg({ tone: 'err', text: (e as Error).message });
@@ -154,7 +168,7 @@ export function SettingsForm() {
 
       <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-800">AI 연결 · 내 사내 MCP 계정</h2>
+          <h2 className="text-sm font-semibold text-slate-800">AI 연결 · 내 사내 AI 계정</h2>
           <span className="text-xs text-slate-500">현재: {snap.status.label}</span>
         </div>
 
@@ -162,8 +176,47 @@ export function SettingsForm() {
           <select value={provider} onChange={(e) => setProvider(e.target.value as typeof provider)} className={inputCls}>
             <option value="none">정적 분석 전용 (AI 연결 안 함)</option>
             <option value="mcp">사내 MCP</option>
+            <option value="agent">사내 Agent API (DevX Hub)</option>
           </select>
         </Field>
+
+        {provider === 'agent' && (
+          <>
+            <Field label="Agent API 주소" hint="사내 Agent API 루트 주소입니다 (예: https://devx.example.internal). 이 주소 뒤에 /api/v1/auth/token(토큰 발급)과 /api/v1/agent/chat(AI 호출)을 붙여 호출합니다." source={s.sources.agentUrl}>
+              <input value={agentUrl} onChange={(e) => setAgentUrl(e.target.value)} placeholder="https://..." className={`${inputCls} font-mono`} spellCheck={false} />
+            </Field>
+            <Field label="Client ID" hint="OAuth2 Client Credentials 로 토큰을 자동 발급받습니다. 토큰을 직접 입력하지 않습니다." source={s.sources.agentClientId}>
+              <input value={agentClientId} onChange={(e) => setAgentClientId(e.target.value)} className={`${inputCls} font-mono`} autoComplete="off" spellCheck={false} />
+            </Field>
+            <Field
+              label="Client Secret"
+              hint={s.hasAgentSecret ? '저장된 값이 있습니다. 변경하려면 새 값을 입력하고, 비워 두면 그대로 유지됩니다. 화면에는 원문을 표시하지 않습니다.' : '발급받은 Client Secret 을 붙여넣어 주세요. 이 PC 사용자 폴더에만 저장됩니다.'}
+              source={s.sources.agentClientSecret}
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  type="password"
+                  value={agentSecret}
+                  onChange={(e) => setAgentSecret(e.target.value)}
+                  placeholder={s.hasAgentSecret ? s.agentSecretMasked : 'Client Secret 입력'}
+                  className={`${inputCls} font-mono`}
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  disabled={clearAgentSecret}
+                />
+                {s.hasAgentSecret && (
+                  <label className="flex shrink-0 items-center gap-1.5 text-xs text-slate-600">
+                    <input type="checkbox" checked={clearAgentSecret} onChange={(e) => setClearAgentSecret(e.target.checked)} />
+                    삭제
+                  </label>
+                )}
+              </div>
+            </Field>
+            <Field label="사용자 (선택)" hint="요청의 user 값으로 보냅니다. 비워 두면 이 PC 의 OS 사용자 이름을 사용합니다." source={s.sources.agentUser}>
+              <input value={agentUser} onChange={(e) => setAgentUser(e.target.value)} className={inputCls} autoComplete="off" />
+            </Field>
+          </>
+        )}
 
         {provider === 'mcp' && (
           <>
@@ -259,7 +312,7 @@ export function SettingsForm() {
         </div>
         <div className="mt-3">
           <p className="text-xs text-slate-500">성공·중단·실패를 모두 1회로 셉니다.</p>
-          <p className="mt-1.5 text-[11px] text-slate-400">일시·대상 API·연결 방식·결과만 기록하며 프롬프트 원문과 인증 정보는 기록하지 않습니다. 사내 MCP 의 실제 과금 단위는 알 수 없어 호출 횟수만 셉니다.</p>
+          <p className="mt-1.5 text-[11px] text-slate-400">일시·대상 API·연결 방식·결과만 기록하며 프롬프트 원문과 인증 정보는 기록하지 않습니다. 사내 AI 의 실제 과금 단위는 알 수 없어 호출 횟수만 셉니다.</p>
         </div>
         {recent.length > 0 && (
           <div className="mt-3 max-h-56 overflow-auto rounded-lg border border-slate-100">
@@ -277,7 +330,7 @@ export function SettingsForm() {
                   <tr key={`${e.at}-${i}`}>
                     <td className="px-3 py-1.5 text-slate-500"><LocalTime value={e.at} /></td>
                     <td className="px-3 py-1.5 font-mono">{e.unitId}</td>
-                    <td className="px-3 py-1.5 text-slate-500">{e.provider === 'mcp-live' ? 'Live' : e.provider === 'mcp-mock' ? 'Mock' : e.provider}</td>
+                    <td className="px-3 py-1.5 text-slate-500">{e.provider === 'mcp-live' ? 'Live' : e.provider === 'mcp-mock' ? 'Mock' : e.provider === 'agent' ? 'Agent API' : e.provider}</td>
                     <td className={`px-3 py-1.5 ${e.status === 'success' ? 'text-emerald-700' : e.status === 'aborted' ? 'text-amber-700' : 'text-rose-700'}`}>
                       {STATUS_LABEL[e.status]}
                       {e.reason && e.status !== 'success' && <span className="ml-1 text-slate-400">({e.reason})</span>}

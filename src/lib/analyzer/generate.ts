@@ -4,7 +4,7 @@
  * 사내 MCP 의 실제 과금 단위(토큰 등)는 알 수 없으므로 호출 횟수만 기록한다.
  * 프롬프트는 항상 서버에서 스캔 결과로 다시 조립한다(클라이언트가 보낸 임의 프롬프트를 신뢰하지 않음).
  */
-import { generate, type LlmGenerateOptions } from '../llm';
+import { generate, providerLabel, type LlmGenerateOptions } from '../llm';
 import { McpFailure } from '../mcp/diagnose';
 import type { McpConfig } from '../mcp/config';
 import type { ScanResult } from '../scanner/types';
@@ -69,7 +69,7 @@ export async function generateReport(req: GenerateRequest): Promise<GenerateOutc
   const prompt = await promptForUnit(scan, unitId, req.include, req.scannerConfig);
 
   // 3) 호출 + 기록 (프롬프트 원문·인증 정보는 기록하지 않는다)
-  const provider = `mcp-${settings.mcpMode}`;
+  const provider = providerLabel(settings);
   try {
     const out = await generate(prompt, settings, { signal: req.signal, maxTokens: MAX_OUTPUT, mcpConfig: req.mcpConfig, backend: req.llm?.backend });
     const markdown = normalizeReport(out.text);

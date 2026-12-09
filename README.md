@@ -54,7 +54,27 @@ fixtures/sample-legacy/   가상 레거시 샘플 (실제 사내 소스 아님)
 
 - 설정 우선순위: **개인 설정(`settings.json`) > 환경변수(`MCP_URL`·`MCP_TOKEN`·`MCP_USER_ID`·`LLM_PROVIDER`·`MCP_MODE`) > 배포판 `mcp.config.json`**. 화면에 어느 출처가 적용 중인지 표시됩니다.
 - 토큰은 사용자 데이터 홈의 `settings.json`(0600)에만 저장하며, 브라우저에는 `hasToken` 과 `****1234` 마스킹 값만 내려갑니다.
-- AI 연결 방식은 **정적 분석 전용(`none`)** 과 **사내 MCP(`mcp`, Mock/Live)** 두 가지입니다. 이전 버전의 `ollama` 설정은 무시되어 정적 분석 전용으로 동작합니다.
+- AI 연결 방식은 **정적 분석 전용(`none`)**, **사내 MCP(`mcp`, Mock/Live)**, **사내 Agent API(`agent`)** 세 가지입니다. 이전 버전의 `ollama` 설정은 무시되어 정적 분석 전용으로 동작합니다.
+
+### 사내 Agent API 연동 (`agent`)
+
+DevX Hub Agent Chat REST API 를 직접 호출합니다 (MCP 프로토콜 아님, 연동 근거: [docs/mcp-integration-source.md](docs/mcp-integration-source.md)).
+
+- 흐름: `POST {주소}/api/v1/auth/token` (OAuth2 Client Credentials, form-urlencoded) → `POST {주소}/api/v1/agent/chat` 에 `{ query, user }` 전송 → JSON(`answer` / `data.answer`) 또는 SSE(`data:` 라인) 응답에서 본문 추출.
+- 토큰은 메모리에 캐싱(만료 60초 전 갱신, 동시 발급 1회로 병합)하고, 401 이면 재발급 후 1회 재시도합니다.
+- [설정]에서 Agent API 주소 · Client ID · Client Secret · 사용자(선택)를 입력합니다. 연동 샘플과 같은 이름의 환경변수도 읽습니다:
+
+```dotenv
+LLM_PROVIDER=agent
+DEVX_API_BASE_URL=https://...        # Agent API 루트 주소
+DEVX_CLIENT_ID=
+DEVX_CLIENT_SECRET=
+DEVX_USER=                           # 선택. 비우면 OS 사용자 이름
+# DEVX_TOKEN_PATH=/api/v1/auth/token  DEVX_AGENT_CHAT_PATH=/api/v1/agent/chat  AGENT_TIMEOUT_MS=120000
+```
+
+- [연결 테스트]는 토큰 발급만 확인하고 AI 는 호출하지 않습니다. 이 API 에는 출력 길이 인자가 없어 `maxTokens` 는 보내지 않습니다.
+- Client Secret 은 `settings.json`(0600)에만 저장되며 화면에는 `****1234` 형태로만 표시됩니다.
 - 설계서는 `workspace/reports/{unitId}.md` 에 저장되고, 있으면 재호출 없이 캐시를 표시합니다(`[다시 생성]` 시에만 AI 호출).
 - 사내 MCP 의 실제 과금 단위(토큰 등)는 알 수 없으므로 **호출 횟수만** 셉니다. `usage.json` 에는 일시·대상 ID·연결 방식·결과만 기록합니다(프롬프트 원문·인증 토큰 없음).
 
