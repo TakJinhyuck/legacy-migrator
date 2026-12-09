@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"tests/**/*.test.ts\"",
     "scan": "tsx scripts/scan-cli.ts",
+    "mcp:server": "tsx scripts/mcp-server.ts",
     "dist:portable": "tsx scripts/build-portable.ts",
     "dist:verify": "tsx scripts/verify-dist.ts",
     "dist:smoke": "tsx scripts/smoke-portable.ts"
