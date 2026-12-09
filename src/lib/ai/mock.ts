@@ -1,10 +1,16 @@
 /**
- * Mock MCP 백엔드 — 사내망 없이도 UI·연결 테스트·설계서 생성 흐름을 검증한다.
+ * 시연용 Mock 백엔드 — 사내망 없이도 화면·연결 테스트·설계서 생성 흐름을 확인한다.
  * 프롬프트 안의 [정적 분석 팩트]만 규칙 기반으로 재구성한 "예시" 설계서를 돌려주며, 실제 AI 분석이 아니다.
  */
 import { REPORT_SECTIONS } from '../analyzer/promptTemplate';
 import { failure } from './diagnose';
-import type { GenerateOptions, GenerateOutput, McpBackend } from './types';
+import type { GenerateOptions, GenerateOutput, LlmBackend } from './types';
+
+export interface MockBackend extends LlmBackend {
+  mode: 'mock';
+  /** 연결 테스트용: 사내망에 접속하지 않고 바로 성공한다 */
+  ping(signal?: AbortSignal): Promise<void>;
+}
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -58,7 +64,7 @@ const pascal = (s: string) => camel(s).replace(/^./, (c) => c.toUpperCase());
 export function buildMockReport(prompt: string): string {
   const f = parseFacts(prompt);
   const L: string[] = [];
-  L.push('> ⚠️ **Mock 응답입니다.** 실제 AI 분석이 아니라 1단계 정적 분석 팩트를 규칙 기반으로 재구성한 예시 설계서입니다. 사내 MCP 를 `live` 모드로 연결하면 AI 가 소스를 분석해 작성합니다.', '');
+  L.push('> ⚠️ **Mock 응답입니다.** 실제 AI 분석이 아니라 1단계 정적 분석 팩트를 규칙 기반으로 재구성한 예시 설계서입니다. [설정]에서 사내 Agent API 를 연결하면 AI 가 소스를 분석해 작성합니다.', '');
   L.push(REPORT_SECTIONS[0], '');
   L.push(`- 분석 대상: ${f.target}`);
   L.push(`- 연결된 쿼리: ${f.queries.map((q) => `\`${q.key}\``).join(', ') || '없음'}`);
@@ -97,16 +103,12 @@ export function buildMockReport(prompt: string): string {
   return L.join('\n');
 }
 
-export function createMockBackend(opts: { delayMs?: number } = {}): McpBackend {
+export function createMockBackend(opts: { delayMs?: number } = {}): MockBackend {
   const delay = opts.delayMs ?? 400;
   return {
     mode: 'mock',
-    async listTools(signal) {
+    async ping(signal) {
       await sleep(Math.min(delay, 150), signal);
-      return [
-        { name: 'llm_generate', description: '(Mock) 설계서 생성 도구' },
-        { name: 'echo', description: '(Mock) 연결 확인용' },
-      ];
     },
     async generate(prompt: string, o: GenerateOptions = {}): Promise<GenerateOutput> {
       await sleep(delay, o.signal);

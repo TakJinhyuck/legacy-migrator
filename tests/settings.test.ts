@@ -1,16 +1,14 @@
 import assert from 'node:assert/strict';
-import { readFile, stat, mkdtemp, rm, readdir } from 'node:fs/promises';
+import { readFile, stat, mkdtemp, rm, readdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { mergeMcpConfig } from '../src/lib/mcp/config';
 import { checkLocalRequest } from '../src/lib/security/guard';
 import { connectionStatus, usageBadgeText } from '../src/lib/settings/status';
 import { loadEffectiveSettings, loadStoredSettings, maskToken, resolveSettings, saveSettings, SettingsError, settingsFile, toPublicSettings } from '../src/lib/settings/store';
 import { loadMonthlySummary, loadUsage, recordUsage, resetUsage, summarizeMonth, usageFile } from '../src/lib/settings/usage';
 
-const cfg = mergeMcpConfig({ defaultUrl: 'https://mcp.corp.example/mcp' });
-const noEnv = { env: {}, mcpConfig: cfg };
+const noEnv = { env: {} };
 
 describe('개인 설정 저장소', () => {
   let dir: string;
@@ -21,64 +19,64 @@ describe('개인 설정 저장소', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it('기본값: none / mock / 배포판 기본 URL', () => {
+  it('기본값: 정적 분석 전용', () => {
     const eff = resolveSettings({}, noEnv);
     assert.equal(eff.llmProvider, 'none');
-    assert.equal(eff.mcpMode, 'mock');
-    assert.equal(eff.mcpUrl, 'https://mcp.corp.example/mcp');
-    assert.equal(eff.sources.mcpUrl, 'default');
+    assert.equal(eff.sources.llmProvider, 'default');
+    assert.equal(eff.agentUrl, '');
   });
 
-  it('우선순위: 개인 설정 > 환경변수 > 배포판 기본값', () => {
-    const env = { MCP_URL: 'https://env.example/mcp', MCP_TOKEN: 'env-token-1111', MCP_USER_ID: 'envuser', LLM_PROVIDER: 'mcp', MCP_MODE: 'live' };
-    const onlyEnv = resolveSettings({}, { env, mcpConfig: cfg });
-    assert.deepEqual([onlyEnv.mcpUrl, onlyEnv.mcpToken, onlyEnv.llmProvider, onlyEnv.mcpMode], ['https://env.example/mcp', 'env-token-1111', 'mcp', 'live']);
-    assert.equal(onlyEnv.sources.mcpToken, 'env');
-    const both = resolveSettings({ mcpUrl: 'https://mine.example/mcp', mcpToken: 'my-token-2222', llmProvider: 'none' }, { env, mcpConfig: cfg });
-    assert.deepEqual([both.mcpUrl, both.mcpToken, both.llmProvider], ['https://mine.example/mcp', 'my-token-2222', 'none']);
-    assert.equal(both.sources.mcpToken, 'personal');
-    assert.equal(both.mcpUserId, 'envuser'); // 개인 설정에 없는 항목은 환경변수로 대체
+  it('우선순위: 개인 설정 > 환경변수 > 기본값', () => {
+    const env = { DEVX_API_BASE_URL: 'https://env.example', DEVX_CLIENT_SECRET: 'env-secret-1111', DEVX_USER: 'envuser', LLM_PROVIDER: 'agent' };
+    const onlyEnv = resolveSettings({}, { env });
+    assert.deepEqual([onlyEnv.agentUrl, onlyEnv.agentClientSecret, onlyEnv.llmProvider], ['https://env.example', 'env-secret-1111', 'agent']);
+    assert.equal(onlyEnv.sources.agentClientSecret, 'env');
+    const both = resolveSettings({ agentUrl: 'https://mine.example', agentClientSecret: 'my-secret-2222', llmProvider: 'none' }, { env });
+    assert.deepEqual([both.agentUrl, both.agentClientSecret, both.llmProvider], ['https://mine.example', 'my-secret-2222', 'none']);
+    assert.equal(both.sources.agentClientSecret, 'personal');
+    assert.equal(both.agentUser, 'envuser'); // 개인 설정에 없는 항목은 환경변수로 대체
   });
 
-  it('저장 → 0600 권한, 토큰은 로컬 파일에만 존재하고 공개 설정에는 원문이 없다', async () => {
-    await saveSettings({ llmProvider: 'mcp', mcpMode: 'live', mcpToken: 'secret-token-1234', mcpUserId: ' E777 ' }, dir);
+  it('저장 → 0600 권한, 시크릿은 로컬 파일에만 존재하고 공개 설정에는 원문이 없다', async () => {
+    await saveSettings({ llmProvider: 'agent', agentUrl: 'https://devx.example', agentClientId: 'cid', agentClientSecret: 'secret-value-1234', agentUser: ' E777 ' }, dir);
     const file = settingsFile(dir);
     if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600);
-    assert.match(await readFile(file, 'utf8'), /secret-token-1234/);
+    assert.match(await readFile(file, 'utf8'), /secret-value-1234/);
 
     const eff = await loadEffectiveSettings(dir, noEnv);
-    assert.equal(eff.mcpUserId, 'E777');
-    const pub = toPublicSettings(eff, { mcpConfig: cfg });
-    assert.equal(pub.hasToken, true);
-    assert.equal(pub.tokenMasked, '****1234');
-    assert.ok(!JSON.stringify(pub).includes('secret-token'), '공개 설정에 토큰 원문이 있으면 안 된다');
-    assert.ok(!('mcpToken' in pub));
+    assert.equal(eff.agentUser, 'E777');
+    const pub = toPublicSettings(eff);
+    assert.equal(pub.hasAgentSecret, true);
+    assert.equal(pub.agentSecretMasked, '****1234');
+    assert.ok(!JSON.stringify(pub).includes('secret-value'), '공개 설정에 시크릿 원문이 있으면 안 된다');
+    assert.ok(!('agentClientSecret' in pub));
     assert.deepEqual((await readdir(dir)).filter((f) => f.endsWith('.tmp')), []);
   });
 
-  it('토큰을 비워서 저장하면 기존 토큰 유지, clearToken 이면 삭제', async () => {
-    await saveSettings({ mcpToken: '   ' }, dir);
-    assert.equal((await loadStoredSettings(dir)).mcpToken, 'secret-token-1234');
-    await saveSettings({ mcpToken: 'new-token-9999' }, dir);
-    assert.equal((await loadStoredSettings(dir)).mcpToken, 'new-token-9999');
-    await saveSettings({ clearToken: true }, dir);
-    assert.equal((await loadStoredSettings(dir)).mcpToken, undefined);
-    assert.equal(toPublicSettings(await loadEffectiveSettings(dir, noEnv), { mcpConfig: cfg }).hasToken, false);
+  it('시크릿을 비워서 저장하면 기존 값 유지, clearAgentSecret 이면 삭제', async () => {
+    await saveSettings({ agentClientSecret: '   ' }, dir);
+    assert.equal((await loadStoredSettings(dir)).agentClientSecret, 'secret-value-1234');
+    await saveSettings({ agentClientSecret: 'new-secret-9999' }, dir);
+    assert.equal((await loadStoredSettings(dir)).agentClientSecret, 'new-secret-9999');
+    await saveSettings({ clearAgentSecret: true }, dir);
+    assert.equal((await loadStoredSettings(dir)).agentClientSecret, undefined);
+    assert.equal(toPublicSettings(await loadEffectiveSettings(dir, noEnv)).hasAgentSecret, false);
   });
 
   it('잘못된 값은 한국어 오류로 거부하고 파일을 바꾸지 않는다', async () => {
     const before = await readFile(settingsFile(dir), 'utf8');
-    await assert.rejects(saveSettings({ mcpUrl: 'ftp://x' }, dir), (e: unknown) => e instanceof SettingsError && /http/.test(e.message));
-    await assert.rejects(saveSettings({ mcpUrl: 'not a url' }, dir), /형식이 올바르지/);
-    await assert.rejects(saveSettings({ mcpToken: 'a b\nc' }, dir), /공백/);
-    await assert.rejects(saveSettings({ llmProvider: 'gpt' }, dir), /none\(정적 분석 전용\) \/ mcp\(사내 MCP\)/);
+    await assert.rejects(saveSettings({ agentUrl: 'ftp://x' }, dir), (e: unknown) => e instanceof SettingsError && /http/.test(e.message));
+    await assert.rejects(saveSettings({ agentUrl: 'not a url' }, dir), /형식이 올바르지/);
+    await assert.rejects(saveSettings({ agentClientSecret: 'a b\nc' }, dir), /공백/);
+    await assert.rejects(saveSettings({ llmProvider: 'gpt' }, dir), /none\(정적 분석 전용\) \/ agent\(사내 Agent API\) \/ mock\(시연용\)/);
+    await assert.rejects(saveSettings({ llmProvider: 'mcp' }, dir), SettingsError);
     await assert.rejects(saveSettings({ llmProvider: 'ollama' }, dir), SettingsError);
     assert.equal(await readFile(settingsFile(dir), 'utf8'), before);
   });
 
   it('null·숫자 등 문자열이 아닌 값은 변경 없음으로 처리한다 (예외 없음)', async () => {
     const before = await loadStoredSettings(dir);
-    await saveSettings({ mcpUrl: null, mcpUserId: 123, mcpToken: null, llmProvider: null } as never, dir);
+    await saveSettings({ agentUrl: null, agentUser: 123, agentClientSecret: null, llmProvider: null } as never, dir);
     assert.deepEqual(await loadStoredSettings(dir), before);
   });
 
@@ -88,25 +86,40 @@ describe('개인 설정 저장소', () => {
     assert.equal(maskToken(''), '');
   });
 
-  it('이전 버전 설정(ollama·토큰 한도·호출 한도)은 무시하고, 다음 저장 때 파일에서 지운다', async () => {
+  it('이전 버전 설정(ollama·토큰 한도·사내 MCP 값)은 무시하고, 다음 저장 때 파일에서 지운다', async () => {
     const d3 = await mkdtemp(path.join(os.tmpdir(), 'lm-settings-old-'));
     try {
-      const { writeFile } = await import('node:fs/promises');
-      await writeFile(settingsFile(d3), JSON.stringify({ llmProvider: 'ollama', ollamaUrl: 'http://127.0.0.1:11434', monthlyTokenBudget: 500000, monthlyCallLimit: 10, mcpUserId: 'E1' }), 'utf8');
+      await writeFile(settingsFile(d3), JSON.stringify({ llmProvider: 'ollama', ollamaUrl: 'http://127.0.0.1:11434', monthlyTokenBudget: 500000, mcpToken: 'old-mcp-token', mcpUrl: 'https://mcp.example/mcp', agentUser: 'E1' }), 'utf8');
       const eff = await loadEffectiveSettings(d3, noEnv);
-      assert.deepEqual([eff.llmProvider, eff.mcpUserId], ['none', 'E1']);
-      await saveSettings({ mcpMode: 'live' }, d3);
-      assert.deepEqual(JSON.parse(await readFile(settingsFile(d3), 'utf8')), { mcpUserId: 'E1', mcpMode: 'live' });
+      assert.deepEqual([eff.llmProvider, eff.agentUser], ['none', 'E1']);
+      await saveSettings({ llmProvider: 'agent' }, d3);
+      assert.deepEqual(JSON.parse(await readFile(settingsFile(d3), 'utf8')), { agentUser: 'E1', llmProvider: 'agent' });
     } finally {
       await rm(d3, { recursive: true, force: true });
+    }
+  });
+
+  it('이전 버전의 사내 MCP Mock 은 시연용 Mock 으로, Live 는 정적 분석 전용으로 읽는다', async () => {
+    const d5 = await mkdtemp(path.join(os.tmpdir(), 'lm-settings-mcp-'));
+    try {
+      await writeFile(settingsFile(d5), JSON.stringify({ llmProvider: 'mcp', mcpMode: 'mock' }), 'utf8');
+      assert.equal((await loadEffectiveSettings(d5, noEnv)).llmProvider, 'mock');
+      await writeFile(settingsFile(d5), JSON.stringify({ llmProvider: 'mcp' }), 'utf8');
+      assert.equal((await loadEffectiveSettings(d5, noEnv)).llmProvider, 'mock');
+      await writeFile(settingsFile(d5), JSON.stringify({ llmProvider: 'mcp', mcpMode: 'live', mcpToken: 't' }), 'utf8');
+      assert.equal((await loadEffectiveSettings(d5, noEnv)).llmProvider, 'none');
+      assert.equal(resolveSettings({}, { env: { LLM_PROVIDER: 'mcp', MCP_MODE: 'mock' } }).llmProvider, 'mock');
+      assert.equal(resolveSettings({}, { env: { LLM_PROVIDER: 'mcp', MCP_MODE: 'live' } }).llmProvider, 'none');
+      assert.equal(resolveSettings({}, { env: { LLM_PROVIDER: 'Mock' } }).llmProvider, 'mock');
+    } finally {
+      await rm(d5, { recursive: true, force: true });
     }
   });
 
   it('깨진 settings.json 은 기본값으로 동작한다', async () => {
     const d2 = await mkdtemp(path.join(os.tmpdir(), 'lm-settings-bad-'));
     try {
-      await saveSettings({ llmProvider: 'mcp' }, d2);
-      const { writeFile } = await import('node:fs/promises');
+      await saveSettings({ llmProvider: 'mock' }, d2);
       await writeFile(settingsFile(d2), '{ 깨진 json', 'utf8');
       assert.deepEqual(await loadStoredSettings(d2), {});
     } finally {
@@ -130,7 +143,7 @@ describe('AI 호출 기록', () => {
   });
 
   it('프롬프트 원문·인증 토큰·토큰 수 필드를 기록하지 않는다', async () => {
-    await recordUsage({ unitId: 'api.X.y', status: 'failed', provider: 'mcp-live', reason: 'auth', ...({ prompt: 'SECRET-PROMPT', mcpToken: 'SECRET-TOKEN', inputTokens: 10 } as object) } as never, dir);
+    await recordUsage({ unitId: 'api.X.y', status: 'failed', provider: 'mcp-live', reason: 'auth', ...({ prompt: 'SECRET-PROMPT', agentClientSecret: 'SECRET-TOKEN', inputTokens: 10 } as object) } as never, dir);
     const raw = await readFile(usageFile(dir), 'utf8');
     assert.ok(!raw.includes('SECRET-PROMPT') && !raw.includes('SECRET-TOKEN') && !raw.includes('inputTokens'));
     assert.deepEqual(Object.keys((await loadUsage(dir)).at(-1)!).sort(), ['at', 'provider', 'reason', 'status', 'unitId']);
@@ -163,12 +176,15 @@ describe('AI 호출 기록', () => {
 });
 
 describe('연결 상태 배지', () => {
-  it('정적 분석 전용 / Mock / Live / 인증 토큰 필요', () => {
-    assert.equal(connectionStatus({ llmProvider: 'none', mcpMode: 'mock', mcpToken: '' }).label, '정적 분석 전용');
-    assert.equal(connectionStatus({ llmProvider: 'none', mcpMode: 'mock', mcpToken: '' }).canGenerate, false);
-    assert.equal(connectionStatus({ llmProvider: 'mcp', mcpMode: 'mock', mcpToken: '' }).label, '사내 MCP 연결됨 (Mock)');
-    assert.equal(connectionStatus({ llmProvider: 'mcp', mcpMode: 'live', mcpToken: 'x' }).label, '사내 MCP 연결됨 (Live)');
-    assert.equal(connectionStatus({ llmProvider: 'mcp', mcpMode: 'live', mcpToken: '' }).tone, 'warn');
+  it('정적 분석 전용 / Agent API / 설정 필요 / Mock', () => {
+    assert.equal(connectionStatus({ llmProvider: 'none' }).label, '정적 분석 전용');
+    assert.equal(connectionStatus({ llmProvider: 'none' }).canGenerate, false);
+    assert.equal(connectionStatus({ llmProvider: 'agent', agentUrl: 'https://x', agentClientId: 'c', agentClientSecret: 's' }).label, '사내 Agent API 연결됨');
+    assert.equal(connectionStatus({ llmProvider: 'agent', agentUrl: 'https://x' }).tone, 'warn');
+    assert.equal(connectionStatus({ llmProvider: 'mock' }).label, '시연용 Mock (AI 아님)');
+    assert.equal(connectionStatus({ llmProvider: 'mock' }).canGenerate, true);
+    assert.equal(connectionStatus({ llmProvider: 'agent', agentMaxPromptChars: 50000 }).maxPromptChars, 50000);
+    assert.equal(connectionStatus({ llmProvider: 'mock', agentMaxPromptChars: 50000 }).maxPromptChars, 0);
   });
   it('호출 횟수 배지 문구 (토큰 표기 없음)', () => {
     assert.equal(usageBadgeText({ month: '2026-12', calls: 3, success: 3, aborted: 0, failed: 0 }), '이번 달 AI 호출 3회');

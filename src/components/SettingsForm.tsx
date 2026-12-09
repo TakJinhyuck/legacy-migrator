@@ -37,12 +37,7 @@ export function SettingsForm() {
   const [recent, setRecent] = useState<UsageEntry[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [provider, setProvider] = useState<'none' | 'mcp' | 'agent'>('none');
-  const [mode, setMode] = useState<'mock' | 'live'>('mock');
-  const [url, setUrl] = useState('');
-  const [userId, setUserId] = useState('');
-  const [token, setToken] = useState('');
-  const [clearToken, setClearToken] = useState(false);
+  const [provider, setProvider] = useState<'none' | 'agent' | 'mock'>('none');
   const [agentUrl, setAgentUrl] = useState('');
   const [agentClientId, setAgentClientId] = useState('');
   const [agentUser, setAgentUser] = useState('');
@@ -58,11 +53,6 @@ export function SettingsForm() {
   const apply = useCallback((s: Snapshot) => {
     setSnap(s);
     setProvider(s.settings.llmProvider);
-    setMode(s.settings.mcpMode);
-    setUrl(s.settings.mcpUrl);
-    setUserId(s.settings.mcpUserId);
-    setToken('');
-    setClearToken(false);
     setAgentUrl(s.settings.agentUrl);
     setAgentClientId(s.settings.agentClientId);
     setAgentUser(s.settings.agentUser);
@@ -90,10 +80,6 @@ export function SettingsForm() {
 
   const body = () => ({
     llmProvider: provider,
-    mcpMode: mode,
-    mcpUrl: url === snap?.settings.mcpUrlDefault ? '' : url,
-    mcpUserId: userId,
-    mcpToken: token,
     agentUrl,
     agentClientId,
     agentUser,
@@ -107,12 +93,12 @@ export function SettingsForm() {
       const res = await fetch('/api/settings', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...body(), clearToken, clearAgentSecret }),
+        body: JSON.stringify({ ...body(), clearAgentSecret }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? '저장에 실패했습니다.');
       apply(json);
-      setMsg({ tone: 'ok', text: '저장했습니다. 인증 토큰·Client Secret 은 이 PC 의 사용자 데이터 폴더에만 저장됩니다.' });
+      setMsg({ tone: 'ok', text: '저장했습니다. Client Secret 은 이 PC 의 사용자 데이터 폴더에만 저장됩니다.' });
       window.dispatchEvent(new Event('lm:status-changed'));
     } catch (e) {
       setMsg({ tone: 'err', text: (e as Error).message });
@@ -125,7 +111,7 @@ export function SettingsForm() {
     setTesting(true);
     setTest(null);
     try {
-      const res = await fetch('/api/mcp/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body()) });
+      const res = await fetch('/api/ai/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body()) });
       setTest(await res.json());
     } catch {
       setTest({ ok: false, message: '서버와 통신하지 못했습니다.', elapsedMs: 0 });
@@ -175,8 +161,8 @@ export function SettingsForm() {
         <Field label="AI 연결 방식" hint="연결하지 않아도 정적 분석과 [분석 프롬프트 복사]는 모두 사용할 수 있습니다." source={s.sources.llmProvider}>
           <select value={provider} onChange={(e) => setProvider(e.target.value as typeof provider)} className={inputCls}>
             <option value="none">정적 분석 전용 (AI 연결 안 함)</option>
-            <option value="mcp">사내 MCP</option>
             <option value="agent">사내 Agent API (DevX Hub)</option>
+            <option value="mock">시연용 Mock (사내망 없이 예시 설계서)</option>
           </select>
         </Field>
 
@@ -218,49 +204,10 @@ export function SettingsForm() {
           </>
         )}
 
-        {provider === 'mcp' && (
-          <>
-            <Field label="MCP 모드" hint="Mock 은 사내망 없이 화면·연결 테스트·설계서 생성 흐름을 확인하는 모드이며 AI 분석이 아닌 예시 결과를 돌려줍니다." source={s.sources.mcpMode}>
-              <div className="flex gap-4 text-sm">
-                {(['mock', 'live'] as const).map((m) => (
-                  <label key={m} className="flex items-center gap-1.5">
-                    <input type="radio" name="mode" checked={mode === m} onChange={() => setMode(m)} />
-                    {m === 'mock' ? 'Mock (연습)' : 'Live (사내 MCP 접속)'}
-                  </label>
-                ))}
-              </div>
-            </Field>
-            <Field label="사내 MCP URL" hint={`비워 두면 배포판 기본값(${s.mcpUrlDefault})을 사용합니다.`} source={s.sources.mcpUrl}>
-              <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={s.mcpUrlDefault} className={`${inputCls} font-mono`} spellCheck={false} disabled={mode === 'mock'} />
-            </Field>
-            <Field label="사번 / 계정 (선택)" hint="사내 MCP 헤더·인자에 필요한 경우에만 입력합니다." source={s.sources.mcpUserId}>
-              <input value={userId} onChange={(e) => setUserId(e.target.value)} className={inputCls} autoComplete="off" disabled={mode === 'mock'} />
-            </Field>
-            <Field
-              label="개인 MCP 인증 토큰"
-              hint={s.hasToken ? '저장된 토큰이 있습니다. 변경하려면 새 값을 입력하고 비워 두면 유지됩니다. 화면에는 원문을 표시하지 않습니다.' : '사내 포털에서 발급받은 본인 토큰을 붙여넣어 주세요. 이 PC 사용자 폴더에만 저장됩니다.'}
-              source={s.sources.mcpToken}
-            >
-              <div className="flex items-center gap-2">
-                <input
-                  type="password"
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  placeholder={s.hasToken ? s.tokenMasked : '토큰 입력'}
-                  className={`${inputCls} font-mono`}
-                  autoComplete="new-password"
-                  spellCheck={false}
-                  disabled={mode === 'mock' || clearToken}
-                />
-                {s.hasToken && (
-                  <label className="flex shrink-0 items-center gap-1.5 text-xs text-slate-600">
-                    <input type="checkbox" checked={clearToken} onChange={(e) => setClearToken(e.target.checked)} />
-                    삭제
-                  </label>
-                )}
-              </div>
-            </Field>
-          </>
+        {provider === 'mock' && (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            Mock 은 사내망에 접속하지 않고, 정적 분석 결과를 규칙대로 정리한 <b>예시 설계서</b>를 돌려줍니다. 화면·설계서 생성 흐름을 시연하거나 연습할 때만 쓰고, 실제 설계서는 사내 Agent API 로 만드세요.
+          </p>
         )}
 
         <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -280,11 +227,6 @@ export function SettingsForm() {
               {test.message}
             </p>
             {test.hint && <p className="mt-1 text-xs">{test.hint}</p>}
-            {test.tools && test.tools.length > 0 && (
-              <p className="mt-1.5 text-xs">
-                도구 목록: <span className="font-mono">{test.tools.map((t) => t.name).join(', ')}</span>
-              </p>
-            )}
             <p className="mt-1 text-[11px] opacity-70">{test.elapsedMs}ms</p>
           </div>
         )}
@@ -330,7 +272,7 @@ export function SettingsForm() {
                   <tr key={`${e.at}-${i}`}>
                     <td className="px-3 py-1.5 text-slate-500"><LocalTime value={e.at} /></td>
                     <td className="px-3 py-1.5 font-mono">{e.unitId}</td>
-                    <td className="px-3 py-1.5 text-slate-500">{e.provider === 'mcp-live' ? 'Live' : e.provider === 'mcp-mock' ? 'Mock' : e.provider === 'agent' ? 'Agent API' : e.provider}</td>
+                    <td className="px-3 py-1.5 text-slate-500">{e.provider === 'agent' ? 'Agent API' : e.provider === 'mock' || e.provider === 'mcp-mock' ? 'Mock' : e.provider === 'mcp-live' ? '사내 MCP(이전)' : e.provider}</td>
                     <td className={`px-3 py-1.5 ${e.status === 'success' ? 'text-emerald-700' : e.status === 'aborted' ? 'text-amber-700' : 'text-rose-700'}`}>
                       {STATUS_LABEL[e.status]}
                       {e.reason && e.status !== 'success' && <span className="ml-1 text-slate-400">({e.reason})</span>}

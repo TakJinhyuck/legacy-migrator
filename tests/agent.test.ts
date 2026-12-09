@@ -7,14 +7,12 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { createAgentBackend, extractAnswer } from '../src/lib/agent/client';
 import { generate, providerLabel, testConnection } from '../src/lib/llm';
-import { mergeMcpConfig } from '../src/lib/mcp/config';
-import { McpFailure } from '../src/lib/mcp/diagnose';
+import { AiFailure } from '../src/lib/ai/diagnose';
 import { connectionStatus } from '../src/lib/settings/status';
 import { loadEffectiveSettings, resolveSettings, saveSettings, SettingsError, settingsFile, toPublicSettings } from '../src/lib/settings/store';
 
 const CLIENT_ID = 'client-abc';
 const CLIENT_SECRET = 'super-secret-value-777';
-const cfg = mergeMcpConfig({});
 
 interface AgentServer {
   url: string;
@@ -89,10 +87,10 @@ const agent = (url: string, over: Partial<Parameters<typeof createAgentBackend>[
   createAgentBackend({ baseUrl: url, clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, user: 'E123', timeoutMs: 5000, ...over }, { fetch });
 
 const agentSettings = (url: string, extra: Record<string, unknown> = {}) =>
-  resolveSettings({ llmProvider: 'agent', agentUrl: url, agentClientId: CLIENT_ID, agentClientSecret: CLIENT_SECRET, agentUser: 'E123', ...extra }, { env: {}, mcpConfig: cfg });
+  resolveSettings({ llmProvider: 'agent', agentUrl: url, agentClientId: CLIENT_ID, agentClientSecret: CLIENT_SECRET, agentUser: 'E123', ...extra }, { env: {} });
 
 function assertNoSecret(e: unknown) {
-  const all = JSON.stringify({ m: (e as Error).message, h: (e as McpFailure).hint });
+  const all = JSON.stringify({ m: (e as Error).message, h: (e as AiFailure).hint });
   assert.ok(!all.includes(CLIENT_SECRET), `오류 문구에 시크릿이 있으면 안 된다: ${all}`);
   assert.ok(!/tok-\d/.test(all), `오류 문구에 토큰이 있으면 안 된다: ${all}`);
 }
@@ -151,7 +149,7 @@ describe('사내 Agent API 백엔드 (로컬 테스트 서버)', () => {
   it('잘못된 Client Secret → auth 오류, 문구에 시크릿 없음', async () => {
     const srv = await start();
     await assert.rejects(agent(srv.url, { clientSecret: 'wrong-secret-0000' }).generate('q'), (e: unknown) => {
-      assert.ok(e instanceof McpFailure);
+      assert.ok(e instanceof AiFailure);
       assert.equal(e.code, 'auth');
       assert.match(e.message, /401/);
       assertNoSecret(e);
@@ -161,26 +159,26 @@ describe('사내 Agent API 백엔드 (로컬 테스트 서버)', () => {
 
   it('404 / 5xx / 그 밖의 상태 / 빈 응답을 각각 분류한다', async () => {
     const notFound = await start();
-    await assert.rejects(agent(notFound.url, { chatPath: '/nope' }).generate('q'), (e: unknown) => e instanceof McpFailure && e.code === 'not_found');
-    await assert.rejects(agent((await start({ chatStatus: 503 })).url).generate('q'), (e: unknown) => e instanceof McpFailure && e.code === 'server');
+    await assert.rejects(agent(notFound.url, { chatPath: '/nope' }).generate('q'), (e: unknown) => e instanceof AiFailure && e.code === 'not_found');
+    await assert.rejects(agent((await start({ chatStatus: 503 })).url).generate('q'), (e: unknown) => e instanceof AiFailure && e.code === 'server');
     await assert.rejects(agent((await start({ chatStatus: 400 })).url).generate('q'), (e: unknown) => {
-      assert.ok(e instanceof McpFailure && e.code === 'tool_error');
+      assert.ok(e instanceof AiFailure && e.code === 'tool_error');
       assertNoSecret(e); // 응답 본문에 섞인 토큰도 가린다
       return true;
     });
-    await assert.rejects(agent((await start({ reply: 'empty' })).url).generate('q'), (e: unknown) => e instanceof McpFailure && e.code === 'empty');
+    await assert.rejects(agent((await start({ reply: 'empty' })).url).generate('q'), (e: unknown) => e instanceof AiFailure && e.code === 'empty');
   });
 
   it('토큰 경로가 틀리면 not_found', async () => {
     const srv = await start();
-    await assert.rejects(agent(srv.url, { tokenPath: '/wrong/token' }).generate('q'), (e: unknown) => e instanceof McpFailure && e.code === 'not_found');
+    await assert.rejects(agent(srv.url, { tokenPath: '/wrong/token' }).generate('q'), (e: unknown) => e instanceof AiFailure && e.code === 'not_found');
   });
 
   it('설정 누락·잘못된 주소·연결 불가를 구분한다', async () => {
-    await assert.rejects(agent('').generate('q'), (e: unknown) => e instanceof McpFailure && e.code === 'bad_url');
-    await assert.rejects(agent('ftp://x').generate('q'), (e: unknown) => e instanceof McpFailure && e.code === 'bad_url');
-    await assert.rejects(agent('http://127.0.0.1:1', { clientSecret: '' }).generate('q'), (e: unknown) => e instanceof McpFailure && e.code === 'no_token');
-    await assert.rejects(agent('http://127.0.0.1:1').generate('q'), (e: unknown) => e instanceof McpFailure && e.code === 'network');
+    await assert.rejects(agent('').generate('q'), (e: unknown) => e instanceof AiFailure && e.code === 'bad_url');
+    await assert.rejects(agent('ftp://x').generate('q'), (e: unknown) => e instanceof AiFailure && e.code === 'bad_url');
+    await assert.rejects(agent('http://127.0.0.1:1', { clientSecret: '' }).generate('q'), (e: unknown) => e instanceof AiFailure && e.code === 'no_token');
+    await assert.rejects(agent('http://127.0.0.1:1').generate('q'), (e: unknown) => e instanceof AiFailure && e.code === 'network');
   });
 
   it('사용자 중단과 타임아웃을 구분한다', async () => {
@@ -188,8 +186,8 @@ describe('사내 Agent API 백엔드 (로컬 테스트 서버)', () => {
     const ac = new AbortController();
     const p = agent(slow.url).generate('q', { signal: ac.signal });
     setTimeout(() => ac.abort(), 100);
-    await assert.rejects(p, (e: unknown) => e instanceof McpFailure && e.code === 'aborted');
-    await assert.rejects(agent(slow.url, { timeoutMs: 200 }).generate('q'), (e: unknown) => e instanceof McpFailure && e.code === 'timeout');
+    await assert.rejects(p, (e: unknown) => e instanceof AiFailure && e.code === 'aborted');
+    await assert.rejects(agent(slow.url, { timeoutMs: 200 }).generate('q'), (e: unknown) => e instanceof AiFailure && e.code === 'timeout');
   });
 
   it('llm.generate / testConnection 이 agent 연결 방식으로 분기한다', async () => {
@@ -228,21 +226,21 @@ describe('사내 Agent API 설정', () => {
       DEVX_TOKEN_PATH: '/oauth/token',
       AGENT_TIMEOUT_MS: '9000',
     };
-    const e = resolveSettings({}, { env, mcpConfig: cfg });
+    const e = resolveSettings({}, { env });
     assert.deepEqual(
       [e.llmProvider, e.agentUrl, e.agentClientId, e.agentClientSecret, e.agentUser, e.agentTokenPath, e.agentTimeoutMs],
       ['agent', 'https://devx.example', 'id-1', 'sec-1', 'E9', '/oauth/token', 9000],
     );
     assert.equal(e.sources.agentClientSecret, 'env');
-    assert.equal(resolveSettings({ agentUrl: 'https://mine.example/' }, { env, mcpConfig: cfg }).agentUrl, 'https://mine.example/');
-    assert.equal(resolveSettings({}, { env: { AGENT_TIMEOUT_MS: 'abc' }, mcpConfig: cfg }).agentTimeoutMs, 120000);
+    assert.equal(resolveSettings({ agentUrl: 'https://mine.example/' }, { env }).agentUrl, 'https://mine.example/');
+    assert.equal(resolveSettings({}, { env: { AGENT_TIMEOUT_MS: 'abc' } }).agentTimeoutMs, 120000);
   });
 
   it('저장·마스킹·유지·삭제 — 공개 설정에는 Client Secret 원문이 없다', async () => {
     dir = await mkdtemp(path.join(os.tmpdir(), 'lm-agent-'));
     await saveSettings({ llmProvider: 'agent', agentUrl: 'https://devx.example', agentClientId: ' id-1 ', agentClientSecret: 'secret-agent-4321', agentUser: 'E1' }, dir);
     assert.match(await readFile(settingsFile(dir), 'utf8'), /secret-agent-4321/);
-    const pub = toPublicSettings(await loadEffectiveSettings(dir, { env: {}, mcpConfig: cfg }), { mcpConfig: cfg });
+    const pub = toPublicSettings(await loadEffectiveSettings(dir, { env: {} }));
     assert.equal(pub.llmProvider, 'agent');
     assert.equal(pub.agentClientId, 'id-1');
     assert.equal(pub.hasAgentSecret, true);
@@ -250,16 +248,16 @@ describe('사내 Agent API 설정', () => {
     assert.ok(!JSON.stringify(pub).includes('secret-agent'));
 
     await saveSettings({ agentClientSecret: '  ' }, dir);
-    assert.equal((await loadEffectiveSettings(dir, { env: {}, mcpConfig: cfg })).agentClientSecret, 'secret-agent-4321');
+    assert.equal((await loadEffectiveSettings(dir, { env: {} })).agentClientSecret, 'secret-agent-4321');
     await saveSettings({ clearAgentSecret: true }, dir);
-    assert.equal((await loadEffectiveSettings(dir, { env: {}, mcpConfig: cfg })).agentClientSecret, '');
+    assert.equal((await loadEffectiveSettings(dir, { env: {} })).agentClientSecret, '');
 
     await assert.rejects(saveSettings({ agentUrl: 'ftp://x' }, dir), SettingsError);
     await assert.rejects(saveSettings({ agentClientSecret: 'a b' }, dir), /공백/);
   });
 
   it('연결 상태 배지', () => {
-    const base = { llmProvider: 'agent' as const, mcpMode: 'mock' as const, mcpToken: '' };
+    const base = { llmProvider: 'agent' as const };
     assert.equal(connectionStatus({ ...base, agentUrl: 'https://x', agentClientId: 'a', agentClientSecret: 'b' }).label, '사내 Agent API 연결됨');
     const warn = connectionStatus({ ...base, agentUrl: 'https://x', agentClientId: 'a', agentClientSecret: '' });
     assert.equal(warn.tone, 'warn');
