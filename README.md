@@ -17,7 +17,7 @@ npm run build      # Next.js standalone 빌드
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | Phase 1 | 정적 분석기 MVP (Java 1.6 / MyBatis 3.0 / `FC_*` / Oracle 문법), 대시보드·상세 화면, 프롬프트 복사 | ✅ |
-| Phase 2 | 개인 MCP 설정 · 토큰 가드 · AI 전환 설계서 생성 (mock/live, 연결 테스트, 사용량 원장, 캐시) | ✅ |
+| Phase 2 | 개인 MCP 설정 · AI 전환 설계서 생성 (mock/live, 연결 테스트, 호출 횟수 기록, 캐시) | ✅ |
 | Phase 3 | 무설치 포터블 배포 패키지 (`npm run dist:portable`, 실행.bat/실행.command, 비밀값 미포함 검증) | ✅ |
 
 ## 포터블 배포판 만들기
@@ -40,10 +40,10 @@ src/lib/            Next.js 비의존 순수 모듈 (npm test 로 직접 검증)
   scanner/          xml.ts(경량 XML 파서) · sql.ts(Oracle 규칙/FC_*/테이블 CRUD) · java.ts · mybatis.ts · linker.ts(호출 체인) · difficulty.ts
   analyzer/         분석 단위 조회, 프롬프트 빌더(5개 고정 섹션)
   store/            스캔 캐시 (사용자 데이터 홈 workspace/scans), 원자적 JSON 쓰기
-  settings/         개인 설정(store.ts, 0600) · 토큰 추정기 · 사용량 원장(usage.ts) · 예산 계산
+  settings/         개인 설정(store.ts, 0600) · AI 호출 기록(usage.ts) · 연결 상태(status.ts)
   mcp/              mcp.config.json 로더 · Streamable HTTP 라이브 클라이언트 · Mock · 한국어 오류 진단
   mcp-server/       stdio MCP 서버: .env 로더 · OAuth Client Credentials 토큰 캐시 · 백엔드 API 클라이언트 · 도구
-  llm.ts            none / mcp(mock|live) / ollama 분기, 연결 테스트
+  llm.ts            none(정적 분석 전용) / mcp(mock|live) 분기, 연결 테스트
   security/         로컬 API 보호 (Host/Origin 검사: CSRF·DNS 리바인딩 방어)
 scripts/            build-portable.ts · verify-dist.ts · smoke-portable.ts · portable/(launcher.cjs, 실행.bat, 실행.command, 가이드, 검증기)
 src/app/            / (대시보드), /units/[id] (상세), /settings, /api/scan
@@ -52,22 +52,23 @@ fixtures/sample-legacy/   가상 레거시 샘플 (실제 사내 소스 아님)
 
 ## 개인 MCP 연동 (/settings)
 
-- 설정 우선순위: **개인 설정(`settings.json`) > 환경변수(`MCP_URL`·`MCP_TOKEN`·`MCP_USER_ID`·`LLM_PROVIDER`·`MCP_MODE`·`MONTHLY_TOKEN_BUDGET`) > 배포판 `mcp.config.json`**. 화면에 어느 출처가 적용 중인지 표시됩니다.
+- 설정 우선순위: **개인 설정(`settings.json`) > 환경변수(`MCP_URL`·`MCP_TOKEN`·`MCP_USER_ID`·`LLM_PROVIDER`·`MCP_MODE`) > 배포판 `mcp.config.json`**. 화면에 어느 출처가 적용 중인지 표시됩니다.
 - 토큰은 사용자 데이터 홈의 `settings.json`(0600)에만 저장하며, 브라우저에는 `hasToken` 과 `****1234` 마스킹 값만 내려갑니다.
-- 설계서는 `workspace/reports/{unitId}.md` 에 저장되고, 있으면 재호출 없이 캐시를 표시합니다(`[다시 생성]` 시에만 토큰 사용).
-- 사용량 원장 `usage.json` 에는 일시·대상 ID·토큰 수·결과만 기록합니다(프롬프트 원문·토큰 없음).
+- AI 연결 방식은 **정적 분석 전용(`none`)** 과 **사내 MCP(`mcp`, Mock/Live)** 두 가지입니다. 이전 버전의 `ollama` 설정은 무시되어 정적 분석 전용으로 동작합니다.
+- 설계서는 `workspace/reports/{unitId}.md` 에 저장되고, 있으면 재호출 없이 캐시를 표시합니다(`[다시 생성]` 시에만 AI 호출).
+- 사내 MCP 의 실제 과금 단위(토큰 등)는 알 수 없으므로 **호출 횟수만** 셉니다. `usage.json` 에는 일시·대상 ID·연결 방식·결과만 기록합니다(프롬프트 원문·인증 토큰 없음).
 
 ## stdio MCP 서버 (Claude Desktop · Claude Code 등에서 사용)
 
-legacy-migrator 기능을 MCP 도구로 노출합니다. 도구는 실행 중인 앱의 `/api/*` 를 호출하므로 **앱(`npm run dev` 또는 포터블 `실행.bat`)이 먼저 떠 있어야** 합니다. 캐시 우선·예산 확인·사용량 원장은 앱 로직을 그대로 따릅니다.
+legacy-migrator 기능을 MCP 도구로 노출합니다. 도구는 실행 중인 앱의 `/api/*` 를 호출하므로 **앱(`npm run dev` 또는 포터블 `실행.bat`)이 먼저 떠 있어야** 합니다. 캐시 우선·호출 기록은 앱 로직을 그대로 따릅니다.
 
 | 도구 | 호출 API | 설명 |
 |---|---|---|
-| `get_status` | `GET /api/status` | AI 연결 상태 · 이번 달 사용량 |
+| `get_status` | `GET /api/status` | AI 연결 상태 · 이번 달 AI 호출 횟수 |
 | `scan_project` | `POST /api/scan` | 레거시 폴더 스캔 (`root` 생략 시 샘플) |
 | `list_units` | `GET /api/scan` | 분석 단위 목록 (난이도·종류·키워드 필터) |
 | `get_report` | `GET /api/reports/{id}` | 저장된 설계서 조회 (토큰 미사용) |
-| `generate_report` | `POST /api/generate` | 설계서 생성 (캐시 우선, 예산 경고 시 `confirmOverBudget=true` 로 재호출) |
+| `generate_report` | `POST /api/generate` | 설계서 생성 (저장본이 있으면 재사용, `regenerate=true` 일 때만 다시 생성) |
 
 설정은 `ENV_PATH` 또는 `./.env` 에서 읽습니다 (MCP 클라이언트의 `env` 블록 값이 우선):
 

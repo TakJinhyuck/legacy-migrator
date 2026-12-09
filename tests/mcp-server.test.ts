@@ -68,7 +68,7 @@ function fakeBackend(opts: { ttl?: number; failToken?: number; rejectFirstApiCal
     apiAuth.push(auth);
     if (opts.rejectFirstApiCall && apiCalls === 1 && auth) revoked.add(auth.replace('Bearer ', ''));
     if (!auth || revoked.has(auth.replace('Bearer ', ''))) return new Response('{"error":"unauthorized"}', { status: 401 });
-    if (url.endsWith('/api/status')) return Response.json({ status: { label: 'Mock', canGenerate: true }, usage: { calls: 1, totalTokens: 10, budget: null, percent: null } });
+    if (url.endsWith('/api/status')) return Response.json({ status: { label: 'Mock', canGenerate: true }, usage: { month: '2026-12', calls: 1, success: 1, aborted: 0, failed: 0 } });
     return new Response('{}', { status: 404 });
   }) as typeof fetch;
   return { fetch: f, get issued() { return issued; }, tokenBodies, apiAuth, reset() { revoked = new Set(); } };
@@ -181,8 +181,7 @@ describe('MCP 서버 (ListTools / CallTool) → 실제 HTTP 백엔드', () => {
       if (req.url === '/api/generate') {
         const b = JSON.parse(body);
         if (b.unitId === 'missing') return send(404, { error: '분석 대상을 찾을 수 없습니다: missing' });
-        if (!b.confirmOverBudget) return send(409, { kind: 'confirm', level: 'warn', percent: 85, estimate: { inputTokens: 1, outputTokens: 1, totalTokens: 5000 }, used: 80000, budget: 100000 });
-        return send(200, { kind: 'generated', report: { unitId: b.unitId, markdown: '## 1. 개요', updatedAt: 'x', file: 'f' }, missing: [], usage: { calls: 2, totalTokens: 9000, budget: 100000, percent: 9 } });
+        return send(200, { kind: 'generated', report: { unitId: b.unitId, markdown: '## 1. 개요', updatedAt: 'x', file: 'f' }, missing: [], usage: { month: '2026-12', calls: 17, success: 17, aborted: 0, failed: 0 } });
       }
       if (req.url?.startsWith('/api/reports/')) return send(200, { data: null });
       send(404, { error: 'nf' });
@@ -197,7 +196,7 @@ describe('MCP 서버 (ListTools / CallTool) → 실제 HTTP 백엔드', () => {
     return client;
   }
 
-  it('도구 목록 → list_units / generate_report(409 확인 → 재호출) / get_report / 오류 처리', async () => {
+  it('도구 목록 → list_units / generate_report / get_report / 오류 처리', async () => {
     const client = await connect();
     const tools = await client.listTools();
     assert.deepEqual(tools.tools.map((t) => t.name), ['get_status', 'scan_project', 'list_units', 'get_report', 'generate_report']);
@@ -208,13 +207,10 @@ describe('MCP 서버 (ListTools / CallTool) → 실제 HTTP 백엔드', () => {
     assert.match(listText, /api:OrderController\.list/);
     assert.equal(requests[0].auth, 'Bearer T1');
 
-    const confirm = await client.callTool({ name: 'generate_report', arguments: { unitId: 'api:OrderController.list' } });
-    assert.equal(confirm.isError, undefined);
-    assert.match((confirm.content as { text: string }[])[0].text, /예산 확인 필요.*85%/);
-
-    const gen = await client.callTool({ name: 'generate_report', arguments: { unitId: 'api:OrderController.list', confirmOverBudget: true } });
-    assert.match((gen.content as { text: string }[])[0].text, /새로 생성.*## 1\. 개요/s);
-    assert.deepEqual(JSON.parse(requests.at(-1)!.body), { unitId: 'api:OrderController.list', regenerate: false, confirmOverBudget: true });
+    const gen = await client.callTool({ name: 'generate_report', arguments: { unitId: 'api:OrderController.list' } });
+    assert.equal(gen.isError, undefined);
+    assert.match((gen.content as { text: string }[])[0].text, /새로 생성.*이번 달 AI 호출: 17회.*## 1\. 개요/s);
+    assert.deepEqual(JSON.parse(requests.at(-1)!.body), { unitId: 'api:OrderController.list', regenerate: false });
 
     const nf = await client.callTool({ name: 'generate_report', arguments: { unitId: 'missing' } });
     assert.equal(nf.isError, true);

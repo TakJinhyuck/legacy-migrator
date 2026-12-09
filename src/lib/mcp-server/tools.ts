@@ -1,14 +1,13 @@
 /**
  * stdio MCP 서버가 노출하는 도구 — 모두 legacy-migrator 백엔드 API 를 그대로 호출한다.
- * 캐시 우선·예산 확인·사용량 원장·보안 가드 등 기존 로직은 백엔드가 담당하므로 여기서 중복 구현하지 않는다.
+ * 캐시 우선·호출 기록·보안 가드 등 기존 로직은 백엔드가 담당하므로 여기서 중복 구현하지 않는다.
  * 타입은 백엔드 모듈에서 type-only 로 가져온다(런타임 의존 없음).
  */
 import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { DashboardData, UnitRow } from '../analyzer/dashboard';
 import type { StoredReport } from '../analyzer/reportStore';
-import type { MonthlySummary } from '../settings/budget';
+import type { MonthlySummary } from '../settings/usage';
 import type { ConnectionStatus } from '../settings/status';
-import type { CallEstimate } from '../settings/tokenEstimate';
 import { describeError, type ApiClient, type ApiResponse } from './api';
 
 export interface ToolContext {
@@ -21,7 +20,7 @@ export interface ToolContext {
 export const TOOL_DEFINITIONS: Tool[] = [
   {
     name: 'get_status',
-    description: 'legacy-migrator 의 AI 연결 상태(정적 분석 전용 / MCP mock·live / Ollama)와 이번 달 토큰 사용량·예산을 조회합니다.',
+    description: 'legacy-migrator 의 AI 연결 상태(정적 분석 전용 / 사내 MCP mock·live)와 이번 달 AI 호출 횟수를 조회합니다.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -48,7 +47,7 @@ export const TOOL_DEFINITIONS: Tool[] = [
   },
   {
     name: 'get_report',
-    description: '저장된 Spring Boot + MySQL 전환 설계서(Markdown)를 조회합니다. 토큰을 사용하지 않습니다.',
+    description: '저장된 Spring Boot + MySQL 전환 설계서(Markdown)를 조회합니다. AI 를 호출하지 않습니다.',
     inputSchema: {
       type: 'object',
       properties: { unitId: { type: 'string', description: 'list_units 로 얻은 분석 단위 id' } },
@@ -58,13 +57,12 @@ export const TOOL_DEFINITIONS: Tool[] = [
   {
     name: 'generate_report',
     description:
-      'AI 로 전환 설계서를 생성합니다. 이미 생성된 설계서가 있으면 토큰을 쓰지 않고 캐시를 돌려줍니다(regenerate=true 일 때만 다시 생성). 월 예산 80% 이상이 예상되면 생성하지 않고 확인을 요청하므로, 사용자 동의를 받은 뒤 confirmOverBudget=true 로 다시 호출하세요.',
+      '사내 MCP 로 전환 설계서를 생성합니다. 이미 생성된 설계서가 있으면 AI 를 호출하지 않고 캐시를 돌려줍니다(regenerate=true 일 때만 다시 생성).',
     inputSchema: {
       type: 'object',
       properties: {
         unitId: { type: 'string', description: 'list_units 로 얻은 분석 단위 id' },
-        regenerate: { type: 'boolean', description: '캐시를 무시하고 다시 생성 (토큰 사용)' },
-        confirmOverBudget: { type: 'boolean', description: '예산 경고를 사용자가 확인한 경우 true' },
+        regenerate: { type: 'boolean', description: '캐시를 무시하고 다시 생성 (AI 호출)' },
       },
       required: ['unitId'],
     },
@@ -98,8 +96,7 @@ function apiFailure(res: ApiResponse, fallback: string): CallToolResult {
 
 function usageLine(u: MonthlySummary | undefined): string {
   if (!u) return '';
-  const budget = u.budget ? ` / 예산 ${u.budget.toLocaleString('ko-KR')} (${u.percent}%)` : '';
-  return `이번 달 사용량: ${u.calls}회, 약 ${u.totalTokens.toLocaleString('ko-KR')} 토큰${budget}`;
+  return `이번 달 AI 호출: ${u.calls}회`;
 }
 
 function unitLine(u: UnitRow): string {
@@ -170,29 +167,18 @@ async function getReport(args: Record<string, unknown>, ctx: ToolContext): Promi
   return text(`<!-- unitId: ${r.unitId} · 수정: ${r.updatedAt} -->${missing}\n\n${r.markdown}`);
 }
 
-type GenerateResponse =
-  | { kind: 'cached' | 'generated'; report: StoredReport; missing: string[]; usage?: MonthlySummary }
-  | { kind: 'confirm'; level: 'warn' | 'over'; percent: number; estimate: CallEstimate; used: number; budget: number; usage?: MonthlySummary };
+type GenerateResponse = { kind: 'cached' | 'generated'; report: StoredReport; missing: string[]; usage?: MonthlySummary };
 
 async function generateReport(args: Record<string, unknown>, ctx: ToolContext): Promise<CallToolResult> {
   const unitId = reqString(args, 'unitId');
   const res = await ctx.api.request<GenerateResponse>('POST', '/api/generate', {
-    body: { unitId, regenerate: optBool(args, 'regenerate'), confirmOverBudget: optBool(args, 'confirmOverBudget') },
+    body: { unitId, regenerate: optBool(args, 'regenerate') },
     signal: ctx.signal,
     timeoutMs: ctx.generateTimeoutMs,
   });
   const d = res.data;
-  if (res.status === 409 && d?.kind === 'confirm') {
-    return text(
-      [
-        `예산 확인 필요 — 이번 호출(예상 약 ${d.estimate.totalTokens.toLocaleString('ko-KR')} 토큰) 후 월 예산의 ${d.percent}% 에 도달합니다 (${d.level === 'over' ? '초과' : '80% 이상'}).`,
-        `현재 사용 ${d.used.toLocaleString('ko-KR')} / 예산 ${d.budget.toLocaleString('ko-KR')} 토큰`,
-        '설계서는 생성하지 않았습니다. 사용자에게 확인을 받은 뒤 confirmOverBudget=true 로 다시 호출하세요.',
-      ].join('\n'),
-    );
-  }
-  if (!res.ok || !d || d.kind === 'confirm') return apiFailure(res, '설계서 생성에 실패했습니다.');
-  const head = d.kind === 'cached' ? '저장된 설계서(캐시)를 돌려줍니다 — 토큰 사용 없음. 새로 만들려면 regenerate=true.' : '설계서를 새로 생성해 저장했습니다.';
+  if (!res.ok || !d) return apiFailure(res, '설계서 생성에 실패했습니다.');
+  const head = d.kind === 'cached' ? '저장된 설계서(캐시)를 돌려줍니다 — AI 호출 없음. 새로 만들려면 regenerate=true.' : '설계서를 새로 생성해 저장했습니다.';
   const missing = d.missing.length ? `\n⚠ 누락된 섹션: ${d.missing.join(', ')}` : '';
   return text([`<!-- ${head} ${usageLine(d.usage)} -->${missing}`, '', d.report.markdown].join('\n'));
 }

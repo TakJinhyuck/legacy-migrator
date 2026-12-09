@@ -4,6 +4,12 @@
 
 확인하지 못한 부분은 각 섹션에 **"확인 필요"** 로 명시했다.
 
+> **이후 변경 (2026-12-09) — 아래 발췌보다 이 내용이 우선한다.**
+> - AI 연결 방식은 `none`(정적 분석 전용) / `mcp`(사내 MCP: mock·live) 두 가지뿐이다. Ollama 분기와 `OLLAMA_URL`·`OLLAMA_MODEL` 은 삭제되었다.
+> - 토큰 사용량 추정·기록을 없앴다. 사내 MCP 응답의 usage 를 읽던 `extractUsage()` 와 `src/lib/settings/tokenEstimate.ts` 는 삭제되었고, `usage.json` 에는 일시·대상 ID·연결 방식·결과만 남는다(호출 횟수 기준).
+> - 월 토큰 예산(`monthlyTokenBudget`, `MONTHLY_TOKEN_BUDGET`)과 예산 확인 흐름을 없앴다. `generate_report` 에는 `confirmOverBudget` 인자가 없고, `/api/generate` 는 더 이상 409(confirm) 를 돌려주지 않는다. `src/lib/settings/budget.ts` 는 삭제되었다.
+> - `maxTokens` 인자 전달(`mcp.config.json` 의 `maxTokensArg`)은 사내 MCP 요청 파라미터이므로 그대로 유지된다.
+
 ---
 
 ## 0. 요약 다이어그램

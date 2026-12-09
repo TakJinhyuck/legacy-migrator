@@ -96,17 +96,12 @@ describe('라이브 MCP 클라이언트 (로컬 테스트 서버)', () => {
     assert.match(r.message, /llm_generate/);
   });
 
-  it('generate: 프롬프트·maxTokens 인자를 전달하고 응답 usage 를 읽는다', async () => {
+  it('generate: 프롬프트·maxTokens 인자를 전달하고 응답 본문만 돌려준다', async () => {
     const s = await start({ withUsage: true });
     const out = await live(s.url).generate('안녕하세요 프롬프트', { maxTokens: 777 });
     assert.match(out.text, /서버 응답/);
-    assert.deepEqual(out.usage, { inputTokens: 1234, outputTokens: 567 });
+    assert.deepEqual(Object.keys(out), ['text'], '응답의 usage 는 읽지 않는다');
     assert.deepEqual(s.calls.at(-1), { name: 'llm_generate', args: { prompt: '안녕하세요 프롬프트', maxTokens: 777 } });
-  });
-
-  it('generate: usage 가 없으면 undefined (호출 측에서 추정)', async () => {
-    const s = await start();
-    assert.equal((await live(s.url).generate('x')).usage, undefined);
   });
 
   it('generate: 도구가 isError 를 돌려주면 tool_error', async () => {

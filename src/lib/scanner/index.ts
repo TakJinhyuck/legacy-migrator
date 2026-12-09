@@ -1,5 +1,5 @@
 /**
- * 정적 스캐너 진입점 (토큰 0원).
+ * 정적 스캐너 진입점 (AI 호출 없음).
  * 레거시 폴더는 읽기 전용으로만 접근한다: 이 모듈은 readdir/stat/readFile 만 사용한다.
  */
 import { readdir, readFile, stat } from 'node:fs/promises';

@@ -1,6 +1,6 @@
 /**
  * 경로 유틸 — 사용자 데이터 홈과 스캔 대상 경로 정규화.
- * 배포 폴더와 개인 데이터(설정·토큰·사용량·설계서)를 분리하기 위해 모든 개인 데이터는 getUserDataDir() 아래에만 쓴다.
+ * 배포 폴더와 개인 데이터(설정·인증 토큰·호출 기록·설계서)를 분리하기 위해 모든 개인 데이터는 getUserDataDir() 아래에만 쓴다.
  */
 import os from 'node:os';
 import path from 'node:path';

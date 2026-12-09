@@ -13,12 +13,12 @@ async function snapshot() {
   return {
     settings: toPublicSettings(eff),
     status: connectionStatus(eff),
-    usage: await loadMonthlySummary(eff.monthlyTokenBudget),
+    usage: await loadMonthlySummary(),
     paths: { dataDir: getUserDataDir(), workspace: getWorkspaceDir(), reports: `${getWorkspaceDir()}/reports` },
   };
 }
 
-/** 토큰 원문은 응답에 포함되지 않는다 (hasToken + 마스킹 문자열만). */
+/** 인증 토큰 원문은 응답에 포함되지 않는다 (hasToken + 마스킹 문자열만). */
 export async function GET() {
   return NextResponse.json(await snapshot());
 }

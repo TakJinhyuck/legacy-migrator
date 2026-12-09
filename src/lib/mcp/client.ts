@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { renderHeaders, type McpConfig } from './config';
 import { diagnoseError, failure } from './diagnose';
-import type { GenerateOptions, GenerateOutput, McpBackend, McpToolInfo, TokenUsage } from './types';
+import type { GenerateOptions, GenerateOutput, McpBackend, McpToolInfo } from './types';
 
 export interface LiveSettings {
   mcpUrl: string;
@@ -19,20 +19,6 @@ const CLIENT_INFO = { name: 'legacy-migrator', version: '0.1.0' };
 
 export function requiresToken(cfg: McpConfig): boolean {
   return Object.values(cfg.headers).some((v) => v.includes('${MCP_TOKEN}'));
-}
-
-/** 응답에서 usage 를 최대한 관대하게 추출한다 (structuredContent / _meta 의 여러 표기). */
-export function extractUsage(result: unknown): TokenUsage | undefined {
-  const r = result as { structuredContent?: Record<string, unknown>; _meta?: Record<string, unknown> } | undefined;
-  const candidates = [r?.structuredContent?.usage, r?._meta?.usage, r?._meta, r?.structuredContent];
-  for (const c of candidates) {
-    if (!c || typeof c !== 'object') continue;
-    const o = c as Record<string, unknown>;
-    const inp = o.inputTokens ?? o.input_tokens ?? o.promptTokens ?? o.prompt_tokens;
-    const out = o.outputTokens ?? o.output_tokens ?? o.completionTokens ?? o.completion_tokens;
-    if (typeof inp === 'number' && typeof out === 'number') return { inputTokens: inp, outputTokens: out };
-  }
-  return undefined;
 }
 
 export function extractText(result: { content?: unknown }): string {
@@ -97,7 +83,7 @@ export function createLiveBackend(settings: LiveSettings, cfg: McpConfig): McpBa
           throw failure('tool_error', text ? text.slice(0, 160) : undefined);
         }
         if (!text) throw failure('empty');
-        return { text, usage: extractUsage(res) };
+        return { text };
       });
     },
   };

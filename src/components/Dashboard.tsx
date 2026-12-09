@@ -70,7 +70,7 @@ export function Dashboard({ initial, defaultRoot }: { initial: DashboardData | n
           {loading ? '스캔 중…' : '스캔 실행'}
         </button>
       </form>
-      <p className="-mt-3 px-1 text-xs text-slate-500">레거시 폴더는 읽기 전용으로만 스캔하며 어떤 파일도 수정하지 않습니다. 분석에는 토큰이 사용되지 않습니다.</p>
+      <p className="-mt-3 px-1 text-xs text-slate-500">레거시 폴더는 읽기 전용으로만 스캔하며 어떤 파일도 수정하지 않습니다. 정적 분석은 AI 를 호출하지 않습니다.</p>
 
       {error && <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div>}
 
