@@ -1,0 +1,12 @@
+{
+  "legacyRoot": "../../migration/member-legacy",
+  "targetRoot": "../../migration/member-cloud",
+  "mappings": [
+    { "mappingId": "member.lookup", "legacyUrl": "/member/byNo.do", "targetUrl": "/member/byNo.do" },
+    { "mappingId": "member.list", "legacyUrl": "/member/list.do", "targetUrl": "/member/list.do" },
+    { "mappingId": "member.detail", "legacyUrl": "/member/detail.do" },
+    { "mappingId": "order.list", "legacyUrl": "/order/list.do" },
+    { "mappingId": "benefit.lookup", "legacyUrl": "/benefit/list.do" },
+    { "mappingId": "payment.request", "legacyUrl": "/payment/request.do" }
+  ]
+}

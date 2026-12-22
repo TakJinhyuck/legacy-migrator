@@ -4,8 +4,13 @@ import { AnalysisPanel } from '@/components/AnalysisPanel';
 import { DifficultyBadge, RecommendationBadge, Tag } from '@/components/Badges';
 import { ChainTree } from '@/components/ChainTree';
 import { CodeView } from '@/components/CodeView';
+import { JpaMethodCard } from '@/components/JpaMethod';
+import { safeJpaView } from '@/lib/migration/jpa/fromScan';
 import { buildFactsMarkdown, collectContextFiles } from '@/lib/analyzer/promptBuilder';
-import { loadReport, missingSections } from '@/lib/analyzer/reportStore';
+import { lookupReports } from '@/lib/analyzer/reportScope';
+import { missingSections } from '@/lib/analyzer/reportStore';
+import { providerLabel } from '@/lib/llm';
+import { loadEffectiveSettings } from '@/lib/settings/store';
 import { collectJavaKeys, findUnit } from '@/lib/analyzer/units';
 import { loadScannerConfig } from '@/lib/scanner/config';
 import { buildFunctionMatchers } from '@/lib/scanner/sql';
@@ -41,12 +46,14 @@ export default async function UnitPage({ params }: { params: Promise<{ id: strin
   if (!unit) notFound();
 
   const files = await collectContextFiles(scan, unit);
-  const cached = await loadReport(unitId);
+  const lookup = await lookupReports(scan, unitId, providerLabel(await loadEffectiveSettings()), undefined, cfg);
+  const cached = lookup.current;
   const facts = buildFactsMarkdown(scan, unit);
   const javaKeys = unit.api ? collectJavaKeys(scan, unit.chain) : null;
   const matchers = buildFunctionMatchers(cfg);
   const s = unit.summary;
   const xmlFiles = files.filter((f) => f.language === 'xml');
+  const jpa = await safeJpaView(scan);
 
   return (
     <div className="space-y-4">
@@ -61,6 +68,11 @@ export default async function UnitPage({ params }: { params: Promise<{ id: strin
           {s.recommendations.map((r) => (
             <RecommendationBadge key={r} value={r} />
           ))}
+          {s.kind === 'api' && (
+            <Link href={`/verification?unit=${encodeURIComponent(s.id)}`} className="ml-auto rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
+              테스트 만들기
+            </Link>
+          )}
         </div>
         <p className="mt-1 font-mono text-xs text-slate-500">
           {s.className}.{s.method}() · {s.file}:{s.line}
@@ -174,6 +186,11 @@ export default async function UnitPage({ params }: { params: Promise<{ id: strin
                   <dt className="text-slate-500">난이도 근거</dt>
                   <dd className="text-xs text-slate-600">{st.difficultyReasons.join(' · ') || '특이사항 없음'}</dd>
                 </dl>
+                {jpa?.byUid.get(st.uid ?? st.key) ? (
+                  <JpaMethodCard view={jpa.byUid.get(st.uid ?? st.key)!} hasSchema={jpa.hasSchema} />
+                ) : (
+                  <p className="mt-3 text-xs text-slate-400">JPA 판정 불가 — 구형 스캔이면 다시 스캔해 주세요.</p>
+                )}
               </Section>
             );
           })}
@@ -255,6 +272,12 @@ export default async function UnitPage({ params }: { params: Promise<{ id: strin
               facts={facts}
               files={files}
               initialReport={cached ? { markdown: cached.markdown, updatedAt: cached.updatedAt, missing: missingSections(cached.markdown) } : null}
+              reportNotice={{
+                historyCount: lookup.history.length,
+                legacyAt: lookup.legacy?.updatedAt ?? null,
+                legacyMarkdown: lookup.legacy?.markdown ?? null,
+                blocked: lookup.blocked?.message ?? null,
+              }}
             />
           </div>
         </div>

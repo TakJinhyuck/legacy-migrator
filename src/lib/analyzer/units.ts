@@ -14,7 +14,8 @@ export interface ResolvedUnit {
 }
 
 export function findUnit(scan: ScanResult, id: string, cfg: ScannerConfig = loadScannerConfig()): ResolvedUnit | null {
-  const stmtByKey = new Map(scan.statements.map((s) => [s.key, s]));
+  // 변형 uid 기준 (구형 v1 결과는 uid 가 없으므로 key)
+  const stmtByKey = new Map(scan.statements.map((s) => [s.uid ?? s.key, s]));
   let summary: UnitSummary | undefined;
   let api: ApiUnit | undefined;
   let chain: ChainNode;
@@ -31,7 +32,7 @@ export function findUnit(scan: ScanResult, id: string, cfg: ScannerConfig = load
     summary =
       scan.sqlUnits.find((u) => u.id === id) ??
       summarize({ id, kind: 'sql', title: key, file: st.file, line: st.line, className: st.namespace, method: st.id }, [st], cfg);
-    chain = { layer: 'sql', label: key, statementKey: key, file: st.file, line: st.line, endLine: st.endLine, resolved: true, children: [] };
+    chain = { layer: 'sql', label: key, statementKey: key, file: st.file, line: st.line, endLine: st.endLine, resolved: true, edge: 'exact', children: [] };
   } else return null;
 
   const statements = summary.statements.map((k) => stmtByKey.get(k)).filter((s): s is MapperStatement => !!s);
@@ -54,7 +55,8 @@ export function collectJavaKeys(scan: ScanResult, chain: ChainNode): { mapKeys: 
   for (const { node } of flattenChain(chain)) {
     if (node.layer === 'sql' || !node.className || !node.method) continue;
     const cls = scan.classes.find((c) => c.name === node.className && c.file === node.file) ?? scan.classes.find((c) => c.name === node.className);
-    for (const m of cls?.methods.filter((x) => x.name === node.method) ?? []) {
+    // 오버로드는 시그니처로 구분 (구형 결과는 이름)
+    for (const m of cls?.methods.filter((x) => (node.signature && x.signature ? x.signature === node.signature : x.name === node.method)) ?? []) {
       for (const k of m.mapKeys) {
         if (!keys.has(k.key)) keys.set(k.key, { ops: new Set(), where: new Set() });
         keys.get(k.key)!.ops.add(k.op);

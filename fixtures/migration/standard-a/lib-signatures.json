@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "library": "example-standard-crypto (소스 미제공 가상 JAR)",
+  "functions": [
+    { "symbol": "example.standard.crypto.Masker#mask(java.lang.String)", "returnType": "java.lang.String", "doc": "개인정보 마스킹 (이름만 제공됨)" }
+  ]
+}

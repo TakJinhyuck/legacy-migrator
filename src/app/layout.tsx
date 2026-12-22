@@ -19,6 +19,17 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <span className="text-lg font-bold tracking-tight text-slate-900">legacy-migrator</span>
               <span className="hidden text-xs text-slate-500 sm:inline">Java 1.6 · Oracle · MyBatis 3.0 → Spring Boot · MySQL</span>
             </Link>
+            <nav className="ml-4 flex items-center gap-1 text-sm">
+              <Link href="/" className="rounded-md px-3 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900">
+                대시보드
+              </Link>
+              <Link href="/migration" className="rounded-md px-3 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900">
+                프로젝트 이관
+              </Link>
+              <Link href="/verification" className="rounded-md px-3 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900">
+                통합 테스트
+              </Link>
+            </nav>
             <StatusBar />
           </div>
         </header>

@@ -1,0 +1,5 @@
+spring:
+  datasource:
+    url: ${MEMBER_DB_URL}
+    username: ${MEMBER_DB_USER}
+    password: ${MEMBER_DB_PASSWORD}

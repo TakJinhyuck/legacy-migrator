@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jeus-web-dd>
+  <context-path>/member</context-path>
+  <res-ref><jndi-info><ref-name>jdbc/memberDS</ref-name><export-name>MEMBER_DS</export-name></jndi-info></res-ref>
+  <res-ref><jndi-info><ref-name>jdbc/billingDS</ref-name><export-name>BILLING_XA_DS</export-name></jndi-info></res-ref>
+  <library-ref><library-name>company-auth</library-name><specification-version>1.2</specification-version></library-ref>
+  <session-config><shared>true</shared></session-config>
+</jeus-web-dd>

@@ -5,6 +5,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { DashboardData, UnitRow } from '@/lib/analyzer/dashboard';
 import type { Difficulty } from '@/lib/scanner/types';
 import { DifficultyBadge, RecommendationBadge, Tag } from './Badges';
+import { JpaBriefTags } from './JpaMethod';
 import { LocalTime } from './LocalTime';
 
 type Tab = 'api' | 'sql' | 'functions';
@@ -199,6 +200,7 @@ function UnitTable({ units, kind }: { units: UnitRow[]; kind: 'api' | 'sql' }) {
               <th className="px-4 py-2 text-right font-medium">Oracle 문법</th>
               <th className="px-4 py-2 font-medium">난이도</th>
               <th className="px-4 py-2 font-medium">권장</th>
+              <th className="px-4 py-2 font-medium" title="단일 테이블 SQL 의 Spring Data JPA Repository 메서드">JPA 함수</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -250,11 +252,14 @@ function UnitTable({ units, kind }: { units: UnitRow[]; kind: 'api' | 'sql' }) {
                     ))}
                   </div>
                 </td>
+                <td className="px-4 py-2.5">
+                  <JpaBriefTags items={u.jpa} />
+                </td>
               </tr>
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={isApi ? 8 : 6} className="px-4 py-10 text-center text-slate-400">
+                <td colSpan={isApi ? 9 : 7} className="px-4 py-10 text-center text-slate-400">
                   조건에 맞는 항목이 없습니다.
                 </td>
               </tr>

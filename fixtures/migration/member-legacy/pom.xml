@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project>
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.legacy</groupId>
+  <artifactId>member-parent</artifactId>
+  <version>1.0.0</version>
+  <packaging>pom</packaging>
+  <properties>
+    <project.build.sourceEncoding>EUC-KR</project.build.sourceEncoding>
+    <maven.compiler.source>1.6</maven.compiler.source>
+    <maven.compiler.target>1.6</maven.compiler.target>
+    <spring.version>3.2.18.RELEASE</spring.version>
+  </properties>
+  <modules>
+    <module>member-core</module>
+    <module>member-web</module>
+  </modules>
+  <profiles>
+    <profile><id>jeus-prod</id></profile>
+  </profiles>
+</project>

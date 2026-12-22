@@ -70,6 +70,13 @@ async function main() {
   await cp(path.join(ROOT, 'public'), path.join(out, 'public'), { recursive: true });
   // 3) 가상 샘플 + 사내 공통 기본값
   await cp(path.join(ROOT, 'fixtures', 'sample-legacy'), path.join(out, 'fixtures', 'sample-legacy'), { recursive: true });
+  // 통합 테스트(Phase 7) 합성 샘플 — 응답 쌍 6개·가짜 대상 정의 (네트워크 없음)
+  await cp(path.join(ROOT, 'fixtures', 'verification'), path.join(out, 'fixtures', 'verification'), { recursive: true });
+  // 이관(Phase 4~6) 합성 fixture — 가상 표준 A/B·예제 레거시/클라우드 (가짜 비밀 파일 *.key 는 배포 제외)
+  await cp(path.join(ROOT, 'fixtures', 'migration'), path.join(out, 'fixtures', 'migration'), {
+    recursive: true,
+    filter: (src) => !/\.(key|pem|p12|pfx|log|tmp)$/i.test(src),
+  });
   await cp(path.join(ROOT, 'scanner.config.json'), path.join(out, 'scanner.config.json'));
 
   // 4) 실행기 / 안내

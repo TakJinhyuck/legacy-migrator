@@ -159,6 +159,54 @@ function normalizeType(t: string): string {
   return t.replace(/<.*>/s, '').replace(/\[\]/g, '').replace(/\s+/g, '').split('.').pop() ?? t;
 }
 
+/** 괄호·제네릭·배열 중첩을 지키며 최상위 구분자로 나눈다 */
+export function splitTopLevel(text: string, sep = ','): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of text) {
+    if (ch === '(' || ch === '<' || ch === '[' || ch === '{') depth++;
+    else if (ch === ')' || ch === '>' || ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
+    if (ch === sep && depth === 0) {
+      out.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+/** "final @Param("x") List<String> names, Long id" → 타입(제네릭 제거, 배열·가변인자 유지)과 이름 */
+export function parseParamList(params: string): { types: string[]; names: string[] } {
+  const types: string[] = [];
+  const names: string[] = [];
+  for (const raw of splitTopLevel(params)) {
+    const p = extractAnnotations(raw).rest.replace(/\bfinal\b/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!p) continue;
+    const m = /^(.*?)\s*([A-Za-z_$][\w$]*)$/.exec(p);
+    if (!m || !m[1]) continue;
+    const t = m[1].replace(/<.*>/s, '').replace(/\s+/g, '');
+    const varargs = t.endsWith('...');
+    const base = t.replace(/\.\.\.$/, '');
+    const dims = (base.match(/\[\]/g) ?? []).length;
+    types.push((base.replace(/\[\]/g, '').split('.').pop() ?? base) + '[]'.repeat(dims) + (varargs ? '...' : ''));
+    names.push(m[2]);
+  }
+  return { types, names };
+}
+
+/** 어노테이션 인자에서 Bean 이름 문자열을 꺼낸다: @Service("x"), @Resource(name = "x"), @Qualifier(value="x") */
+function annotationString(args: string, strings: string[], key?: string): string | undefined {
+  const named = key ? new RegExp(`\\b${key}\\s*=\\s*__S(\\d+)__`).exec(args) : null;
+  if (named) return strings[Number(named[1])];
+  const valueNamed = /\bvalue\s*=\s*__S(\d+)__/.exec(args);
+  if (valueNamed) return strings[Number(valueNamed[1])];
+  const positional = /^\s*__S(\d+)__\s*$/.exec(args);
+  return positional ? strings[Number(positional[1])] : undefined;
+}
+
 function detectRole(name: string, isInterface: boolean, annotations: JavaAnnotation[], extendsName?: string): JavaRole {
   const ann = new Set(annotations.map((a) => a.name));
   if (ann.has('Controller') || ann.has('RestController') || /(Controller|Action)$/.test(name)) return 'controller';
@@ -205,7 +253,16 @@ function analyzeBody(
     const method = m[2];
     const line = lineOf(bodyOffset + m.index);
     if (sqlSessionFields.has(target) && new RegExp(`^(${SQL_OPS})$`).test(method)) continue; // 아래 SQL 호출에서 처리
-    if (fieldNames.has(target)) calls.push({ target, method, line });
+    if (!fieldNames.has(target)) continue;
+    // 인자 식: 여는 괄호부터 짝이 맞는 닫는 괄호까지
+    const open = m.index + m[0].length - 1;
+    let depth = 0;
+    let close = open;
+    for (; close < body.length; close++) {
+      if (body[close] === '(') depth++;
+      else if (body[close] === ')' && --depth === 0) break;
+    }
+    calls.push({ target, method, line, args: splitTopLevel(body.slice(open + 1, close)) });
   }
 
   const sqlRe = new RegExp(`(?:\\b([A-Za-z_]\\w*)|getSqlSession\\s*\\(\\s*\\)|getSqlSessionTemplate\\s*\\(\\s*\\))\\s*\\.\\s*(${SQL_OPS})\\s*\\(\\s*([^,)]+)`, 'g');
@@ -242,6 +299,7 @@ export function parseJavaFile(file: string, src: string): JavaClass[] {
   // 문자열 치환으로 오프셋은 바뀌지만 줄바꿈 수는 보존되므로 마스킹된 코드 기준으로 라인을 계산한다.
   const lineOf = lineIndexer(code);
   const pkg = /\bpackage\s+([\w.]+)\s*;/.exec(code)?.[1] ?? '';
+  const imports = [...code.matchAll(/\bimport\s+(?!static\b)([\w.]+)\s*;/g)].map((x) => x[1]);
   const classes: JavaClass[] = [];
 
   const declRe = /\b(class|interface|enum)\s+([A-Za-z_]\w*)([^{;]*)\{/g;
@@ -313,7 +371,9 @@ export function parseJavaFile(file: string, src: string): JavaClass[] {
               const type = fm[1].trim();
               const fname = fm[2];
               const lead = decl.search(/\S/);
-              fields.push({ name: fname, type: normalizeType(type), line: lineOf(start + Math.max(0, lead)), annotations: ex.annotations });
+              const qa = ex.annotations.find((a) => a.name === 'Qualifier' || a.name === 'Resource' || a.name === 'Named');
+              const qualifier = qa ? annotationString(qa.args, strings, qa.name === 'Resource' ? 'name' : undefined) : undefined;
+              fields.push({ name: fname, type: normalizeType(type), line: lineOf(start + Math.max(0, lead)), annotations: ex.annotations, ...(qualifier ? { qualifier } : {}) });
               if (fm[3] !== undefined && /\bString\b/.test(type)) {
                 const v = evalStringExpr(fm[3].trim(), strings, stringConstants);
                 if (v !== undefined) stringConstants[fname] = v;
@@ -354,13 +414,18 @@ export function parseJavaFile(file: string, src: string): JavaClass[] {
       const analysis = pm.hasBody
         ? analyzeBody(body, pm.bodyStart, lineOf, strings, fieldNames, sqlSessionFields, stringConstants)
         : { calls: [], sqlCalls: [], mapKeys: [], voProps: [] };
+      const params = hm[3].replace(/\s+/g, ' ').trim();
+      const pl = parseParamList(params);
       methods.push({
         name: mname,
         startLine: Math.min(startLine, line),
         line,
         endLine: lineOf(pm.bodyEnd),
         returnType: normalizeType(returnType) || returnType,
-        params: hm[3].replace(/\s+/g, ' ').trim(),
+        params,
+        paramTypes: pl.types,
+        paramNames: pl.names,
+        signature: `${mname}(${pl.types.join(',')})`,
         annotations: pm.annotations,
         hasBody: pm.hasBody,
         mapping,
@@ -369,7 +434,12 @@ export function parseJavaFile(file: string, src: string): JavaClass[] {
     }
 
     const declLineOffset = m.index;
+    const stereo = annotations.find((a) => ['Service', 'Component', 'Repository', 'Controller', 'RestController', 'Named'].includes(a.name));
+    const beanName = stereo ? annotationString(stereo.args, strings) : undefined;
     classes.push({
+      imports,
+      module: '',
+      ...(beanName ? { beanName } : {}),
       file,
       packageName: pkg,
       name,

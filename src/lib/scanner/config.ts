@@ -9,6 +9,8 @@ export interface ScannerConfig {
   excludeDirs: string[];
   maxFileSizeKb: number;
   queryDslDynamicTagThreshold: number;
+  /** 원본 실행 DB 의 MyBatis databaseId. 지정하지 않으면 databaseIdProvider 설정에서 찾고, 못 찾으면 미확정(null) */
+  sourceDatabaseId?: string | null;
   difficulty: {
     weights: Record<string, number>;
     mediumFrom: number;

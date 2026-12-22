@@ -1,0 +1,89 @@
+{
+  "suiteId": "member-demo",
+  "name": "회원 서비스 · 파일 비교",
+  "mode": "file_pair",
+  "fixtureVersion": "member-v1",
+  "sourceAlias": "legacy@A",
+  "targetAlias": "cloud@B",
+  "cases": [
+    {
+      "caseId": "MEMBER-001",
+      "mappingId": "member.lookup",
+      "title": "회원 조회",
+      "mode": "file_pair",
+      "risk": "read_only",
+      "fixtureVersion": "member-v1",
+      "input": { "memberAlias": "M01" },
+      "baseline": { "status": 200, "headers": { "Content-Type": "application/json;charset=UTF-8" }, "body": { "memberNo": "M01", "point": 5000, "grade": "GOLD" } },
+      "candidate": { "status": 200, "headers": { "Content-Type": "application/json;charset=UTF-8" }, "body": { "memberNo": "M01", "point": "5000" } },
+      "compare": { "arrayMode": "ordered", "ignore": [] },
+      "requiredChecks": ["http.status", "json.body"],
+      "expectedSource": "original-observation"
+    },
+    {
+      "caseId": "MEMBER-002",
+      "mappingId": "member.lookup",
+      "title": "정상 회원 (키 순서만 다름)",
+      "mode": "file_pair",
+      "risk": "read_only",
+      "fixtureVersion": "member-v1",
+      "input": { "memberAlias": "M02" },
+      "baseline": { "status": 200, "bodyText": "{\"memberNo\":\"M02\",\"name\":\"가상회원2\",\"point\":1200,\"grade\":\"SILVER\"}" },
+      "candidate": { "status": 200, "bodyText": "{\"grade\":\"SILVER\",\"point\":1200,\"name\":\"가상회원2\",\"memberNo\":\"M02\"}" },
+      "requiredChecks": ["http.status", "json.body"],
+      "expectedSource": "original-observation"
+    },
+    {
+      "caseId": "MEMBER-003",
+      "mappingId": "member.list",
+      "title": "회원 없음",
+      "mode": "file_pair",
+      "risk": "read_only",
+      "fixtureVersion": "member-v1",
+      "input": { "status": "NONE" },
+      "baseline": { "status": 200, "body": [] },
+      "candidate": { "status": 404, "body": { "code": "MEMBER_NOT_FOUND" } },
+      "requiredChecks": ["http.status", "json.body"],
+      "expectedSource": "original-observation"
+    },
+    {
+      "caseId": "ORDER-001",
+      "mappingId": "order.list",
+      "title": "주문 목록 (정렬 계약 동일)",
+      "mode": "file_pair",
+      "risk": "read_only",
+      "fixtureVersion": "member-v1",
+      "input": { "memberAlias": "M01", "sort": "orderNo,asc" },
+      "baseline": { "status": 200, "bodyText": "{\"items\":[{\"orderNo\":\"O-1\",\"amount\":12000.50},{\"orderNo\":\"O-2\",\"amount\":9900}],\"total\":2}" },
+      "candidate": { "status": 200, "bodyText": "{\"total\":2,\"items\":[{\"orderNo\":\"O-1\",\"amount\":12000.5},{\"amount\":9900,\"orderNo\":\"O-2\"}]}" },
+      "requiredChecks": ["http.status", "json.body"],
+      "expectedSource": "reviewed-baseline"
+    },
+    {
+      "caseId": "BENEFIT-001",
+      "mappingId": "benefit.lookup",
+      "title": "혜택 조회",
+      "mode": "baseline_replay",
+      "risk": "read_only",
+      "fixtureVersion": "member-v1",
+      "input": { "memberAlias": "M01" },
+      "baseline": { "status": 200, "body": { "benefits": ["FREE_SHIPPING"] } },
+      "target": { "targetId": "fake-benefit", "request": { "method": "GET", "path": "/benefit/list.do?member=M01" } },
+      "requiredChecks": ["http.status", "json.body"],
+      "expectedSource": "reviewed-baseline"
+    },
+    {
+      "caseId": "PAYMENT-001",
+      "mappingId": "payment.request",
+      "title": "결제 요청",
+      "mode": "isolated",
+      "risk": "isolated_write",
+      "fixtureVersion": "member-v1",
+      "input": { "memberAlias": "M01", "amount": 10000 },
+      "baseline": { "status": 200, "body": { "result": "OK" }, "sideEffects": [{ "target": "payment-gateway", "operation": "approve", "fields": { "amount": 10000 } }] },
+      "target": { "targetId": "fake-payment", "request": { "method": "POST", "path": "/payment/request.do", "body": { "memberAlias": "M01", "amount": 10000 } } },
+      "requiredChecks": ["http.status", "json.body", "side-effects"],
+      "expectedSource": "reviewed-baseline"
+    }
+  ]
+}

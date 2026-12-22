@@ -237,36 +237,227 @@ export interface MapperBuildResult {
   statements: MapperStatement[];
   resultMaps: ResultMapInfo[];
   sqlFragments: SqlFragmentInfo[];
+  /** 모든 선언이 다른 파일과 완전히 같은 산출물 사본 (출처는 statement.sources 에 보존) */
+  copies: { file: string; reason: string }[];
+  /** 같은 범위·키에 본문이 다른 sql 조각 */
+  fragmentConflicts: string[];
+  view: { declarations: number; variants: number; active: number; conflicts: number; pending: number; databaseId: string | null };
 }
 
-export function buildStatements(mappers: ParsedMapper[], cfg: ScannerConfig): MapperBuildResult {
-  const fragments = new Map<string, Fragment>();
-  for (const m of mappers) {
-    for (const s of childElements(m.root, 'sql')) {
-      const key = `${m.namespace}.${s.attrs.id}`;
-      fragments.set(key, { key, el: s, file: m.file, namespace: m.namespace });
+export interface MapperBuildOptions {
+  /** 파일 → 모듈 경로 (빌드 파일 기준). 없으면 단일 모듈 */
+  moduleOf?: (file: string) => string;
+  /** 원본 실행 DB 의 databaseId. null/undefined = 미확정 (databaseId 지정 변형은 선택하지 않음) */
+  databaseId?: string | null;
+}
+
+/** 원본 소스일수록 낮은 값: src/ 아래 → 경로 깊이가 얕은 것 → 사전순 */
+function mapperPathRank(file: string): [number, number, string] {
+  const parts = file.split('/');
+  return [parts.includes('src') ? 0 : 1, parts.length, file];
+}
+
+function byRank(a: ParsedMapper, b: ParsedMapper): number {
+  const ra = mapperPathRank(a.file);
+  const rb = mapperPathRank(b.file);
+  return ra[0] - rb[0] || ra[1] - rb[1] || ra[2].localeCompare(rb[2]);
+}
+
+/** 작은따옴표 리터럴 밖의 공백만 하나로 줄인다 (리터럴 내부 공백·대소문자는 의미가 있으므로 보존) */
+export function normalizeSqlWhitespace(text: string): string {
+  let out = '';
+  let inQuote = false;
+  let pendingSpace = false;
+  for (const ch of text) {
+    if (ch === "'") {
+      if (pendingSpace && out) out += ' ';
+      pendingSpace = false;
+      inQuote = !inQuote;
+      out += ch;
+      continue;
+    }
+    if (!inQuote && /\s/.test(ch)) {
+      pendingSpace = true;
+      continue;
+    }
+    if (pendingSpace && out) out += ' ';
+    pendingSpace = false;
+    out += ch;
+  }
+  return out;
+}
+
+/** 요소 구조 직렬화: 태그·정렬된 속성·자식(텍스트는 리터럴 밖 공백만 정규화) */
+export function serializeStructure(el: XmlElement): string {
+  const attrs = Object.keys(el.attrs)
+    .sort()
+    .map((k) => `${k}=${JSON.stringify(el.attrs[k])}`)
+    .join(' ');
+  const body = el.children
+    .map((c) => (c.type === 'text' ? normalizeSqlWhitespace(c.text) : serializeStructure(c)))
+    .filter((x) => x !== '')
+    .join(' ');
+  return `<${el.name} ${attrs}>${body}</${el.name}>`;
+}
+
+function shortHash(text: string): string {
+  // FNV-1a 64bit (순수 JS, 동기) — 구조 동일성 비교용
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x5bd1e995) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+interface Decl {
+  mapper: ParsedMapper;
+  el: XmlElement;
+  module: string;
+  key: string;
+  databaseId?: string;
+  hash: string;
+}
+
+/**
+ * MyBatis 의 databaseId 선택 규칙에 맞춘 실행 뷰 선택.
+ * - 실행 DB 가 정해졌으면: 그 DB 변형 → 공통 변형 순. 다른 DB 변형은 inactive.
+ * - 미확정이면: 공통 변형만 선택. DB 지정 변형은 pending(대상 미확정).
+ * - 같은 범위·키·DB 에 본문이 다른 변형이 있으면 그 그룹은 conflict 이며 경로 순서로 우승자를 고르지 않는다.
+ */
+export function selectVariants(variants: MapperStatement[], databaseId: string | null): void {
+  const byScopeKey = new Map<string, MapperStatement[]>();
+  for (const v of variants) {
+    const k = `${v.module}|${v.key}`;
+    if (!byScopeKey.has(k)) byScopeKey.set(k, []);
+    byScopeKey.get(k)!.push(v);
+  }
+  for (const list of byScopeKey.values()) {
+    const groups = new Map<string, MapperStatement[]>();
+    for (const v of list) {
+      const g = v.databaseId ?? '';
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g)!.push(v);
+    }
+    for (const [g, vs] of groups) {
+      if (vs.length > 1) {
+        for (const v of vs) {
+          v.variant = 'conflict';
+          v.variantReason = `같은 범위·키·DB(${g || '공통'})에 본문이 다른 선언 ${vs.length}개 — 수동 선택 필요`;
+        }
+      }
+    }
+    const usable = (g: string) => {
+      const vs = groups.get(g);
+      return vs && vs.length === 1 ? vs[0] : undefined;
+    };
+    let chosen: MapperStatement | undefined;
+    if (databaseId) {
+      if (groups.has(databaseId)) chosen = usable(databaseId);
+      else chosen = usable('');
+    } else chosen = usable('');
+    for (const v of list) {
+      if (v.variant === 'conflict') continue;
+      if (v === chosen) {
+        v.variant = 'active';
+        v.variantReason = v.databaseId ? `실행 DB(${databaseId}) 일치 변형` : databaseId && groups.has(databaseId) ? '공통 변형' : '공통 변형 (databaseId 없음)';
+      } else if (!databaseId && v.databaseId) {
+        v.variant = 'pending';
+        v.variantReason = `원본 실행 DB 미확정 — databaseId="${v.databaseId}" 변형은 DB 확정 후 선택`;
+      } else {
+        v.variant = 'inactive';
+        v.variantReason = chosen
+          ? `실행 DB(${databaseId ?? '미확정'})에서는 ${chosen.databaseId ? `databaseId="${chosen.databaseId}"` : '공통'} 변형이 우선`
+          : `선택 가능한 변형 없음 (충돌 또는 실행 DB 미일치)`;
+      }
     }
   }
-  const matchers = buildFunctionMatchers(cfg);
-  const files: MapperFileInfo[] = [];
-  const statements: MapperStatement[] = [];
-  const resultMaps: ResultMapInfo[] = [];
+}
 
-  for (const m of mappers) {
-    const rms = parseResultMaps(m);
-    resultMaps.push(...rms);
-    const info: MapperFileInfo = {
-      file: m.file,
-      namespace: m.namespace,
-      statements: [],
-      resultMaps: rms.map((r) => r.key),
-      sqlFragments: childElements(m.root, 'sql').map((s) => `${m.namespace}.${s.attrs.id}`),
-    };
+export function buildStatements(mappers: ParsedMapper[], cfg: ScannerConfig, opts: MapperBuildOptions = {}): MapperBuildResult {
+  const moduleOf = opts.moduleOf ?? (() => '');
+  const databaseId = opts.databaseId ?? null;
+  const ordered = [...mappers].sort(byRank);
 
+  // sql 조각: 범위(모듈)·키별로 모은다. 본문이 다르면 충돌로 보고 include 를 미해석 처리한다.
+  const fragGroups = new Map<string, Fragment[]>();
+  const fragHash = new Map<Fragment, string>();
+  for (const m of ordered) {
+    for (const s of childElements(m.root, 'sql')) {
+      const key = `${m.namespace}.${s.attrs.id}`;
+      const frag: Fragment = { key, el: s, file: m.file, namespace: m.namespace };
+      fragHash.set(frag, shortHash(serializeStructure(s)));
+      const gk = `${moduleOf(m.file)}|${key}`;
+      if (!fragGroups.has(gk)) fragGroups.set(gk, []);
+      fragGroups.get(gk)!.push(frag);
+    }
+  }
+  const fragmentConflicts: string[] = [];
+  const fragByScope = new Map<string, Fragment>();
+  for (const [gk, list] of fragGroups) {
+    if (new Set(list.map((f) => fragHash.get(f))).size > 1) fragmentConflicts.push(gk.split('|')[1]);
+    else fragByScope.set(gk, list[0]);
+  }
+  const fragmentsFor = (module: string): Map<string, Fragment> => {
+    const map = new Map<string, Fragment>();
+    // 같은 모듈 우선, 없으면 다른 모듈에 하나뿐인 조각
+    const others = new Map<string, Fragment[]>();
+    for (const [gk, f] of fragByScope) {
+      const [mod, key] = [gk.slice(0, gk.indexOf('|')), gk.slice(gk.indexOf('|') + 1)];
+      if (mod === module) map.set(key, f);
+      else others.set(key, [...(others.get(key) ?? []), f]);
+    }
+    for (const [key, fs] of others) if (!map.has(key) && fs.length === 1) map.set(key, fs[0]);
+    return map;
+  };
+  const fragCache = new Map<string, Map<string, Fragment>>();
+
+  // 물리 선언 수집
+  const decls: Decl[] = [];
+  for (const m of ordered) {
     for (const el of childElements(m.root)) {
-      if (!['select', 'insert', 'update', 'delete'].includes(el.name)) continue;
-      const id = el.attrs.id ?? '';
-      const key = `${m.namespace}.${id}`;
+      if (!STATEMENT_TAGS.includes(el.name)) continue;
+      const dbId = el.attrs.databaseId?.trim() || undefined;
+      decls.push({ mapper: m, el, module: moduleOf(m.file), key: `${m.namespace}.${el.attrs.id ?? ''}`, databaseId: dbId, hash: shortHash(serializeStructure(el)) });
+    }
+  }
+
+  // 논리 변형: 범위·키·DB·구조 해시가 같으면 하나로 합치고 모든 출처를 보존
+  const variantsByGroup = new Map<string, Decl[][]>();
+  for (const d of decls) {
+    const gk = `${d.module}|${d.key}|${d.databaseId ?? ''}`;
+    if (!variantsByGroup.has(gk)) variantsByGroup.set(gk, []);
+    const groups = variantsByGroup.get(gk)!;
+    const same = groups.find((g) => g[0].hash === d.hash);
+    if (same) same.push(d);
+    else groups.push([d]);
+  }
+  const variantCountByKey = new Map<string, number>();
+  for (const groups of variantsByGroup.values()) {
+    const key = groups[0][0].key;
+    variantCountByKey.set(key, (variantCountByKey.get(key) ?? 0) + groups.length);
+  }
+  const modulesByKey = new Map<string, Set<string>>();
+  for (const d of decls) modulesByKey.set(d.key, (modulesByKey.get(d.key) ?? new Set()).add(d.module));
+
+  const matchers = buildFunctionMatchers(cfg);
+  const statements: MapperStatement[] = [];
+  const primaryFiles = new Set<string>();
+
+  for (const groups of variantsByGroup.values()) {
+    groups.forEach((group, idx) => {
+      const d = group[0];
+      const m = d.mapper;
+      const el = d.el;
+      primaryFiles.add(m.file);
+      const multi = (variantCountByKey.get(d.key) ?? 1) > 1;
+      const uid = multi
+        ? `${(modulesByKey.get(d.key)?.size ?? 1) > 1 && d.module ? `${d.module}:` : ''}${d.key}${d.databaseId ? `@${d.databaseId}` : ''}${idx > 0 ? `#${idx + 1}` : ''}`
+        : d.key;
+      if (!fragCache.has(d.module)) fragCache.set(d.module, fragmentsFor(d.module));
+      const fragments = fragCache.get(d.module)!;
       const fl = new Flattener(fragments);
       fl.walk(el, m.file, m.namespace, new Set());
       const sql = fl.sql;
@@ -313,11 +504,23 @@ export function buildStatements(mappers: ParsedMapper[], cfg: ScannerConfig): Ma
         cfg,
       );
       const rec = recommend({ kind: el.name as StatementKind, callable, oracle, dynamic, tables, sql: lex.masked }, cfg);
+      const unresolved = [...fl.unresolved];
+      for (const inc of fl.unresolved) {
+        const full = inc.includes('.') ? inc : `${m.namespace}.${inc}`;
+        if (fragmentConflicts.includes(full)) unresolved[unresolved.indexOf(inc)] = `${inc} (본문이 다른 조각 충돌)`;
+      }
 
       statements.push({
-        key,
+        key: d.key,
+        uid,
+        ...(d.databaseId ? { databaseId: d.databaseId } : {}),
+        module: d.module,
+        sources: group.map((x) => ({ file: x.mapper.file, line: x.el.line })),
+        structureHash: d.hash,
+        variant: 'active',
+        variantReason: '',
         namespace: m.namespace,
-        id,
+        id: el.attrs.id ?? '',
         kind: el.name as StatementKind,
         file: m.file,
         line: el.line,
@@ -327,7 +530,7 @@ export function buildStatements(mappers: ParsedMapper[], cfg: ScannerConfig): Ma
         resultMap: el.attrs.resultMap,
         sql: sql.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(),
         includes: fl.includes,
-        unresolvedIncludes: fl.unresolved,
+        unresolvedIncludes: unresolved,
         params,
         conditionKeys: [...fl.conditionKeys].filter((k) => !fl.foreachVars.has(k)),
         tables,
@@ -343,48 +546,71 @@ export function buildStatements(mappers: ParsedMapper[], cfg: ScannerConfig): Ma
         difficultyScore: diff.score,
         difficultyReasons: diff.reasons,
       });
-      info.statements.push(key);
-    }
-    files.push(info);
+    });
   }
-  const sqlFragments: SqlFragmentInfo[] = [...fragments.values()].map((f) => ({ key: f.key, file: f.file, line: f.el.line, endLine: f.el.endLine }));
-  return { files, statements, resultMaps, sqlFragments };
+  selectVariants(statements, databaseId);
+  // 원래 파일 경로·선언 순서로 정렬 (결정적 출력)
+  const order = new Map(mappers.map((m, i) => [m.file, i]));
+  statements.sort((a, b) => (order.get(a.file)! - order.get(b.file)!) || a.line - b.line || a.uid.localeCompare(b.uid));
+
+  // 대표 출처가 하나도 없는 파일 = 모든 선언이 다른 파일의 사본 (논리적으로 병합, 출처 보존)
+  const copies: { file: string; reason: string }[] = [];
+  const kept: ParsedMapper[] = [];
+  for (const m of mappers) {
+    const hasStatements = decls.some((d) => d.mapper === m);
+    if (hasStatements && !primaryFiles.has(m.file)) {
+      const twin = statements.find((s) => s.sources.some((src) => src.file === m.file));
+      copies.push({ file: m.file, reason: `중복 매퍼 — ${twin?.file ?? '다른 파일'} 와 같은 namespace/id·본문 (사본 — 출처 보존, 논리적으로 병합)` });
+    } else kept.push(m);
+  }
+
+  const resultMaps: ResultMapInfo[] = [];
+  const seenRm = new Set<string>();
+  for (const m of [...kept].sort(byRank)) {
+    for (const rm of parseResultMaps(m)) {
+      const k = `${moduleOf(m.file)}|${rm.key}`;
+      if (seenRm.has(k)) continue;
+      seenRm.add(k);
+      resultMaps.push(rm);
+    }
+  }
+  resultMaps.sort((a, b) => (order.get(a.file)! - order.get(b.file)!) || a.line - b.line);
+
+  const files: MapperFileInfo[] = kept.map((m) => ({
+    file: m.file,
+    namespace: m.namespace,
+    statements: statements.filter((s) => s.sources.some((src) => src.file === m.file)).map((s) => s.uid),
+    resultMaps: childElements(m.root, 'resultMap').map((r) => `${m.namespace}.${r.attrs.id}`),
+    sqlFragments: childElements(m.root, 'sql').map((s) => `${m.namespace}.${s.attrs.id}`),
+  }));
+
+  const sqlFragments: SqlFragmentInfo[] = [];
+  const seenFrag = new Set<string>();
+  for (const list of fragGroups.values()) {
+    for (const f of list) {
+      if (seenFrag.has(f.key) && copies.some((c) => c.file === f.file)) continue;
+      if (seenFrag.has(f.key)) continue;
+      seenFrag.add(f.key);
+      sqlFragments.push({ key: f.key, file: f.file, line: f.el.line, endLine: f.el.endLine });
+    }
+  }
+
+  return {
+    files,
+    statements,
+    resultMaps,
+    sqlFragments,
+    copies,
+    fragmentConflicts,
+    view: {
+      declarations: decls.length,
+      variants: statements.length,
+      active: statements.filter((s) => s.variant === 'active').length,
+      conflicts: statements.filter((s) => s.variant === 'conflict').length,
+      pending: statements.filter((s) => s.variant === 'pending').length,
+      databaseId,
+    },
+  };
 }
 
 const STATEMENT_TAGS = ['select', 'insert', 'update', 'delete'];
-
-/** 원본 소스일수록 낮은 값: src/ 아래 → 경로 깊이가 얕은 것 → 사전순 */
-function mapperPathRank(file: string): [number, number, string] {
-  const parts = file.split('/');
-  return [parts.includes('src') ? 0 : 1, parts.length, file];
-}
-
-/**
- * 같은 namespace 의 같은 statement id 를 가진 매퍼 파일이 여러 벌 있으면(빌드 산출물 복사본, 백업 폴더 등)
- * 원본에 가까운 한 파일만 남긴다. MyBatis 도 같은 id 중복을 허용하지 않으므로 겹치는 파일은 통째로 제외한다.
- * namespace 를 여러 파일로 나눴더라도 id 가 겹치지 않으면 모두 유지한다.
- */
-export function dedupeMappers(mappers: ParsedMapper[]): { kept: ParsedMapper[]; dropped: { file: string; reason: string }[] } {
-  const ordered = [...mappers].sort((a, b) => {
-    const ra = mapperPathRank(a.file);
-    const rb = mapperPathRank(b.file);
-    return ra[0] - rb[0] || ra[1] - rb[1] || ra[2].localeCompare(rb[2]);
-  });
-  const owner = new Map<string, string>(); // statement key → 채택된 파일
-  const keptSet = new Set<ParsedMapper>();
-  const dropped: { file: string; reason: string }[] = [];
-  for (const m of ordered) {
-    const keys = childElements(m.root)
-      .filter((el) => STATEMENT_TAGS.includes(el.name))
-      .map((el) => `${m.namespace}.${el.attrs.id ?? ''}`);
-    const clash = keys.find((k) => owner.has(k));
-    if (clash) {
-      dropped.push({ file: m.file, reason: `중복 매퍼 — ${owner.get(clash)} 와 같은 namespace/id (${clash}) 를 가짐(제외)` });
-      continue;
-    }
-    for (const k of keys) owner.set(k, m.file);
-    keptSet.add(m);
-  }
-  // 원래(파일 경로) 순서 유지
-  return { kept: mappers.filter((m) => keptSet.has(m)), dropped };
-}

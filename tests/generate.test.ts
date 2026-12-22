@@ -41,7 +41,12 @@ describe('전환 설계서 생성 (Mock)', () => {
     assert.match(out.report.markdown, /DB 함수 본문 확인 필요/);
     assert.match(out.report.markdown, /Mock 응답/);
     assert.match(out.report.markdown, /SHOP\.FC_CALC_FEE/);
-    assert.equal(out.report.file, reportFile(UNIT, d));
+    // 프로젝트·revision 범위 저장소 (G04): workspace/projects/{projectId}/reports/{unitHash}/{revision}/report.md
+    assert.ok(out.report.file.startsWith(path.join(d, 'workspace', 'projects')), out.report.file);
+    assert.ok(out.report.projectId && out.report.revision);
+    assert.equal(out.report.manifest?.provider, 'mock');
+    assert.ok(Object.keys(out.report.manifest?.sources ?? {}).length > 0, '분석에 쓴 원본 해시를 manifest 에 남긴다');
+    assert.equal(await loadReport(UNIT, d), null, '구형 경로에는 쓰지 않는다');
     assert.equal((await readFile(out.report.file, 'utf8')).trim(), out.report.markdown.trim());
     const ledger = await loadUsage(d);
     assert.equal(ledger.length, 1);
