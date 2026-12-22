@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans>
+  <bean id="half" class="com.legacy.batch.Half">
+    <property name="x" value="1">
+</beans>

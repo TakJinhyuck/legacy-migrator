@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans" xmlns:jms="http://www.springframework.org/schema/jms" xmlns:task="http://www.springframework.org/schema/task">
+  <bean id="billingJobDetail" class="org.springframework.scheduling.quartz.JobDetailFactoryBean">
+    <property name="jobClass" value="com.legacy.batch.BillingJob"/>
+  </bean>
+  <bean id="billingTrigger" class="org.springframework.scheduling.quartz.CronTriggerFactoryBean">
+    <property name="jobDetail" ref="billingJobDetail"/>
+    <property name="cronExpression" value="0 0 1 * * ?"/>
+  </bean>
+  <task:annotation-driven/>
+  <jms:listener-container connection-factory="jmsFactory">
+    <jms:listener destination="MEMBER.EVENT" ref="memberEventListener"/>
+  </jms:listener-container>
+  <bean id="memberEventListener" class="com.legacy.batch.MemberEventListener"/>
+  <bean id="jmsFactory" class="com.company.mq.JeusConnectionFactory"/>
+</beans>

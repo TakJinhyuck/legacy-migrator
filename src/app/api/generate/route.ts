@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { generateReport, UnitNotFoundError } from '@/lib/analyzer/generate';
 import { AiFailure } from '@/lib/ai/diagnose';
+import { ScanOutdatedError, SourceChangedError } from '@/lib/analyzer/reportScope';
 import { loadEffectiveSettings } from '@/lib/settings/store';
 import { loadMonthlySummary } from '@/lib/settings/usage';
 import { loadLatestScan } from '@/lib/store/scanStore';
@@ -45,6 +46,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ ...out, usage: await loadMonthlySummary() });
   } catch (e) {
     if (e instanceof UnitNotFoundError) return NextResponse.json({ error: e.message }, { status: 404 });
+    // 원본이 스캔 이후 바뀌었거나 구형 스캔이면 AI 로 보내지 않는다 (자동 재호출도 하지 않음)
+    if (e instanceof SourceChangedError || e instanceof ScanOutdatedError) return NextResponse.json({ error: e.message, code: e.code, hint: '대시보드에서 다시 스캔한 뒤 [설계서 생성]을 눌러 주세요.' }, { status: 409 });
     if (e instanceof AiFailure) {
       const status = e.code === 'aborted' ? 499 : 502;
       return NextResponse.json({ error: e.message, hint: e.hint, code: e.code, usage: await loadMonthlySummary() }, { status });

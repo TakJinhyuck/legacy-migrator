@@ -14,6 +14,14 @@ export interface ReportView {
   missing: string[];
 }
 
+/** 자동 재사용하지 않는 저장본 안내 (과거 revision · 구형 출처 미확인 · 범위 계산 불가) */
+export interface ReportNotice {
+  historyCount: number;
+  legacyAt: string | null;
+  legacyMarkdown: string | null;
+  blocked: string | null;
+}
+
 const fmt = (n: number) => n.toLocaleString('ko-KR');
 
 /**
@@ -22,7 +30,8 @@ const fmt = (n: number) => n.toLocaleString('ko-KR');
  * - [분석 프롬프트 복사]는 AI 를 호출하지 않는다 (AI 미연결이어도 100% 동작)
  * - 저장된 설계서가 있으면 재호출 없이 캐시를 표시하고, 명시적 [다시 생성]에서만 AI 를 다시 호출한다
  */
-export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId: string; facts: string; files: ContextFile[]; initialReport: ReportView | null }) {
+export function AnalysisPanel({ unitId, facts, files, initialReport, reportNotice }: { unitId: string; facts: string; files: ContextFile[]; initialReport: ReportView | null; reportNotice?: ReportNotice }) {
+  const [showLegacy, setShowLegacy] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set(files.map((f) => f.id)));
   const [copied, setCopied] = useState<'idle' | 'ok' | 'fail'>('idle');
   const [status, setStatus] = useState<ConnectionStatus | null>(null);
@@ -333,6 +342,29 @@ export function AnalysisPanel({ unitId, facts, files, initialReport }: { unitId:
             </span>
           )}
         </div>
+        {tab === 'report' && reportNotice && (reportNotice.blocked || reportNotice.historyCount > 0 || reportNotice.legacyAt) && (
+          <div className="space-y-1.5 border-b border-slate-100 px-4 py-2 text-xs">
+            {reportNotice.blocked && <div className="rounded-md bg-amber-50 px-3 py-1.5 text-amber-800">{reportNotice.blocked}</div>}
+            {reportNotice.historyCount > 0 && (
+              <div className="rounded-md bg-slate-50 px-3 py-1.5 text-slate-600">
+                <span className="mr-1 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">과거 결과 {reportNotice.historyCount}건</span>
+                원본 내용·소스 범위·연결 방식이 지금과 달라 자동으로 쓰지 않습니다. 필요하면 [AI 전환 설계서 생성]으로 다시 요청해 주세요.
+              </div>
+            )}
+            {reportNotice.legacyAt && (
+              <div className="rounded-md bg-slate-50 px-3 py-1.5 text-slate-600">
+                <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">출처 미확인</span>
+                이전 버전 형식의 저장본이 있습니다(<LocalTime value={reportNotice.legacyAt} />). 어느 프로젝트·원본 버전으로 만들었는지 알 수 없어 재사용하지 않습니다.
+                <button onClick={() => setShowLegacy((v) => !v)} className="ml-2 text-sky-700 underline">{showLegacy ? '닫기' : '읽기 전용으로 보기'}</button>
+              </div>
+            )}
+            {showLegacy && reportNotice.legacyMarkdown && (
+              <div className="max-h-[320px] overflow-auto rounded-md border border-dashed border-amber-300 px-3 py-2">
+                <MarkdownView markdown={reportNotice.legacyMarkdown} />
+              </div>
+            )}
+          </div>
+        )}
         {tab === 'report' ? (
           report ? (
             <div className="max-h-[720px] overflow-auto px-4 py-3">

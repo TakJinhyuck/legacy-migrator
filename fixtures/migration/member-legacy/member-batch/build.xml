@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project name="member-batch" default="jar">
+  <path id="cp"><fileset dir="lib" includes="*.jar"/></path>
+  <target name="compile"><javac srcdir="src" destdir="out" encoding="EUC-KR" source="1.6" target="1.6" classpathref="cp"/></target>
+  <target name="jar" depends="compile"><jar destfile="dist/member-batch.jar" basedir="out"/></target>
+</project>

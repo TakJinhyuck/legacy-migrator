@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans" xmlns:jee="http://www.springframework.org/schema/jee" xmlns:tx="http://www.springframework.org/schema/tx" xmlns:aop="http://www.springframework.org/schema/aop" xmlns:context="http://www.springframework.org/schema/context">
+  <context:component-scan base-package="com.legacy"/>
+  <import resource="classpath:mybatis-context.xml"/>
+  <jee:jndi-lookup id="memberDataSource" jndi-name="jdbc/memberDS"/>
+  <jee:jndi-lookup id="billingDataSource" jndi-name="jdbc/billingDS"/>
+  <bean id="transactionManager" class="org.springframework.transaction.jta.JtaTransactionManager"/>
+  <alias name="memberDataSource" alias="dataSource"/>
+  <bean id="databaseIdProvider" class="org.apache.ibatis.mapping.VendorDatabaseIdProvider">
+    <property name="properties"><props><prop key="Oracle">oracle</prop><prop key="MySQL">mysql</prop></props></property>
+  </bean>
+  <tx:advice id="txAdvice" transaction-manager="transactionManager">
+    <tx:attributes>
+      <tx:method name="find*" read-only="true"/>
+      <tx:method name="approve*" propagation="REQUIRED" rollback-for="java.lang.Exception"/>
+    </tx:attributes>
+  </tx:advice>
+  <aop:config>
+    <aop:advisor advice-ref="txAdvice" pointcut="execution(* com.legacy..service.*.*(..))"/>
+  </aop:config>
+  <bean id="paymentClient" class="com.company.pay.PaymentGatewayClient"/>
+</beans>

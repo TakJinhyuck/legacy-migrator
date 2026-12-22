@@ -1,0 +1,6 @@
+{
+  "targets": [
+    { "targetId": "fake-benefit", "kind": "fake", "environment": "fake", "allowedPaths": ["/benefit"], "timeoutMs": 300 },
+    { "targetId": "fake-payment", "kind": "fake", "environment": "fake", "allowedPaths": ["/payment"], "timeoutMs": 300 }
+  ]
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans" xmlns:context="http://www.springframework.org/schema/context">
+  <context:component-scan base-package="com.legacy.member.web"/>
+  <bean class="org.springframework.web.servlet.handler.SimpleUrlHandlerMapping">
+    <property name="mappings"><props><prop key="/member/legacyList.do">legacyListController</prop></props></property>
+  </bean>
+  <bean id="legacyListController" class="com.legacy.member.web.LegacyListController"/>
+  <bean class="org.springframework.web.servlet.view.InternalResourceViewResolver">
+    <property name="prefix" value="/WEB-INF/views/"/><property name="suffix" value=".jsp"/>
+  </bean>
+</beans>

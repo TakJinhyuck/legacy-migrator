@@ -104,7 +104,16 @@ function fromTokenError(e: TokenError): AiFailure {
   return new AiFailure('unknown', e.message, e.hint);
 }
 
-export function createAgentBackend(s: AgentSettings, opts: { fetch?: typeof fetch } = {}): AgentBackend {
+export interface AgentBackendOptions {
+  fetch?: typeof fetch;
+  /**
+   * 401 응답 시 토큰 재발급 후 1회 재전송 (기본 true — 기존 설계서 생성 동작).
+   * Phase 7 단건 분석은 false: 분석 POST 이후 어떤 오류에도 자동 재전송 0회.
+   */
+  retryOn401?: boolean;
+}
+
+export function createAgentBackend(s: AgentSettings, opts: AgentBackendOptions = {}): AgentBackend {
   const doFetch = opts.fetch ?? fetch;
   const timeoutMs = s.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS;
   const secrets = [s.clientSecret];
@@ -167,7 +176,7 @@ export function createAgentBackend(s: AgentSettings, opts: { fetch?: typeof fetc
 
       let tok = await token(tokens);
       let res = await send(tok);
-      if (res.status === 401) {
+      if (res.status === 401 && opts.retryOn401 !== false) {
         await res.body?.cancel().catch(() => undefined);
         tok = await token(tokens, true, tok);
         res = await send(tok);
@@ -184,7 +193,7 @@ export function createAgentBackend(s: AgentSettings, opts: { fetch?: typeof fetc
 
       if (!res.ok) {
         const st = res.status;
-        if (st === 401) throw new AiFailure('auth', '사내 Agent API 인증에 실패했습니다 (401). 새로 발급한 토큰도 거부되었습니다.', HINT_CREDENTIALS);
+        if (st === 401) throw new AiFailure('auth', opts.retryOn401 === false ? '사내 Agent API 인증에 실패했습니다 (401). 자동 재전송하지 않았습니다.' : '사내 Agent API 인증에 실패했습니다 (401). 새로 발급한 토큰도 거부되었습니다.', HINT_CREDENTIALS);
         if (st === 403) throw new AiFailure('forbidden', '사내 Agent API 접근 권한이 없습니다 (403).', '이 클라이언트에 Agent API 사용 권한이 있는지 담당자에게 확인해 주세요.');
         if (st === 404) throw new AiFailure('not_found', '사내 Agent API 주소를 찾을 수 없습니다 (404).', `${HINT_URL} 호출 경로는 DEVX_AGENT_CHAT_PATH 로 바꿀 수 있습니다.`);
         if (st >= 500) throw new AiFailure('server', `사내 Agent API 서버 오류가 발생했습니다 (HTTP ${st}).`, '잠시 후 다시 시도해 주세요.');

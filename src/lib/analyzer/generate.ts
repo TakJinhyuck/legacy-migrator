@@ -11,7 +11,9 @@ import type { ScannerConfig } from '../scanner/config';
 import type { EffectiveSettings } from '../settings/store';
 import { recordUsage } from '../settings/usage';
 import { assembleFinalPrompt, buildFactsMarkdown, buildFittedPrompt, collectContextFiles, planGroups, type FitResult, type GroupPlan } from './promptBuilder';
-import { loadReport, missingSections, normalizeReport, saveReport, type StoredReport } from './reportStore';
+import { loadScopedReport, missingSections, normalizeReport, saveScopedReport, type ReportManifest, type StoredReport } from './reportStore';
+import { changedFiles, hashFiles, resolveReportScope, SourceChangedError, TEMPLATE_VERSION, type ResolvedScope } from './reportScope';
+import { PARSER_VERSION } from '../scanner';
 import { findUnit } from './units';
 
 export class UnitNotFoundError extends Error {
@@ -90,14 +92,57 @@ export async function promptForUnit(scan: ScanResult, unitId: string, include: s
   return buildFittedPrompt(scan, unit, files, { include, limit });
 }
 
+/** 생성 결과 저장 — 생성 시작 시점의 범위(revision)에 연결한다. 생성 중 원본이 바뀌었으면 manifest 에 표시한다. */
+async function saveForScope(req: GenerateRequest, resolved: ResolvedScope, markdown: string): Promise<StoredReport> {
+  const after = await hashFiles(req.scan.root, Object.keys(resolved.sources));
+  const changedDuring = Object.keys(after).some((f) => after[f] !== resolved.sources[f]);
+  const manifest: ReportManifest = {
+    schemaVersion: 1,
+    projectId: resolved.scope.projectId,
+    unitId: resolved.scope.unitId,
+    revision: resolved.scope.revision,
+    createdAt: new Date().toISOString(),
+    provider: resolved.provider,
+    mode: resolved.mode,
+    include: resolved.include,
+    parserVersion: req.scan.parserVersion ?? PARSER_VERSION,
+    templateVersion: TEMPLATE_VERSION,
+    sources: resolved.sources,
+    ...(changedDuring ? { sourceChangedDuringGeneration: true } : {}),
+  };
+  return saveScopedReport(manifest, markdown, req.dataDir);
+}
+
+async function findViewableForNone(req: GenerateRequest): Promise<StoredReport | null> {
+  for (const provider of ['agent', 'mock']) {
+    const r = await resolveReportScope({ scan: req.scan, unitId: req.unitId, include: req.include, mode: req.mode, provider, dataDir: req.dataDir, scannerConfig: req.scannerConfig });
+    const found = await loadScopedReport(r.scope, req.dataDir);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** 프롬프트를 보내기 직전 원본을 다시 확인한다 — 다르면 SOURCE_CHANGED 로 전송하지 않는다 */
+async function assertUnchanged(req: GenerateRequest, resolved: ResolvedScope): Promise<void> {
+  const now = await hashFiles(req.scan.root, Object.keys(resolved.sources));
+  const changed = changedFiles(req.scan, now);
+  if (changed.length) throw new SourceChangedError(changed);
+}
+
 export async function generateReport(req: GenerateRequest): Promise<GenerateOutcome> {
   const { scan, unitId, settings, dataDir } = req;
   if (!findUnit(scan, unitId, req.scannerConfig)) throw new UnitNotFoundError(unitId);
 
-  // 1) 캐시 우선 — AI 호출 없음
+  // 1) 캐시 우선 — 같은 프로젝트·원본 내용·생성 조건일 때만 (AI 호출 없음)
+  const resolved = await resolveReportScope({ scan, unitId, include: req.include, mode: req.mode, provider: providerLabel(settings), dataDir, scannerConfig: req.scannerConfig });
   if (!req.regenerate) {
-    const cached = await loadReport(unitId, dataDir);
+    const cached = await loadScopedReport(resolved.scope, dataDir);
     if (cached) return { kind: 'cached', report: cached, missing: missingSections(cached.markdown) };
+    // AI 미연결(none)은 새로 만들 수 없으므로, 같은 원본·범위·모드로 다른 연결 방식이 만든 설계서를 열람용으로 보여 준다
+    if (settings.llmProvider === 'none') {
+      const viewable = await findViewableForNone(req);
+      if (viewable) return { kind: 'cached', report: viewable, missing: missingSections(viewable.markdown) };
+    }
   }
 
   if (settings.llmProvider === 'none') {
@@ -112,7 +157,7 @@ export async function generateReport(req: GenerateRequest): Promise<GenerateOutc
     const selected = req.include ? files.filter((f) => req.include!.includes(f.id)) : files;
     const facts = buildFactsMarkdown(scan, unit);
     const plan = planGroups(facts, selected, limit);
-    if (plan) return generateByGroups(req, facts, plan);
+    if (plan) return generateByGroups(req, facts, plan, resolved);
   }
   const fitted = await promptForUnit(scan, unitId, req.include, req.scannerConfig, limit);
   if (fitted.overLimit) throw failure('too_long', `팩트만 ${fitted.prompt.length.toLocaleString('ko-KR')}자, 제한 ${limit.toLocaleString('ko-KR')}자`);
@@ -124,12 +169,13 @@ export async function generateReport(req: GenerateRequest): Promise<GenerateOutc
 
   // 3) 호출 + 기록 (프롬프트 원문·인증 정보는 기록하지 않는다)
   const provider = providerLabel(settings);
+  await assertUnchanged(req, resolved);
   try {
     const out = await generate(prompt, settings, { signal: req.signal, backend: req.llm?.backend });
     const body = normalizeReport(out.text);
     const markdown = fit ? `${fitNote(fit)}\n\n${body}` : body;
     await recordUsage({ unitId, status: 'success', provider }, dataDir);
-    const report = await saveReport(unitId, markdown, dataDir);
+    const report = await saveForScope(req, resolved, markdown);
     return { kind: 'generated', report, missing: missingSections(markdown), ...(fit ? { fit } : {}) };
   } catch (e) {
     const aborted = e instanceof AiFailure && e.code === 'aborted';
@@ -161,7 +207,8 @@ async function callAndRecord(prompt: string, req: GenerateRequest): Promise<stri
 }
 
 /** 그룹 분석: 그룹마다 분석 메모를 받고, 마지막에 팩트 + 모든 메모로 설계서를 쓴다 */
-async function generateByGroups(req: GenerateRequest, facts: string, plan: GroupPlan): Promise<GenerateOutcome> {
+async function generateByGroups(req: GenerateRequest, facts: string, plan: GroupPlan, resolved: ResolvedScope): Promise<GenerateOutcome> {
+  await assertUnchanged(req, resolved);
   const memos: string[] = [];
   for (const g of plan.groups) {
     if (req.signal?.aborted) throw failure('aborted');
@@ -179,6 +226,6 @@ async function generateByGroups(req: GenerateRequest, facts: string, plan: Group
     truncatedMemos: final.truncated,
   };
   const markdown = `${groupNote(group)}\n\n${body}`;
-  const report = await saveReport(req.unitId, markdown, req.dataDir);
+  const report = await saveForScope(req, resolved, markdown);
   return { kind: 'generated', report, missing: missingSections(markdown), group };
 }

@@ -1,0 +1,5 @@
+{
+  "caseId": "MEMBER-001",
+  "note": "개발자가 point 타입을 고친 뒤 받은 합성 응답 — grade 는 값 표기가 달라짐",
+  "candidate": { "status": 200, "headers": { "Content-Type": "application/json;charset=UTF-8" }, "body": { "memberNo": "M01", "point": 5000, "grade": "Gold" } }
+}

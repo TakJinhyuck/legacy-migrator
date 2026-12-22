@@ -67,8 +67,27 @@ export interface SelectKeyInfo {
   usesDual: boolean;
 }
 
+/**
+ * 같은 namespace.id 의 물리 선언을 묶은 논리 변형의 상태.
+ * active = 선택된 실행 뷰, inactive = 다른 DB 변형이 우선, pending = 실행 DB 미확정, conflict = 같은 범위·키·DB 에 본문이 다름.
+ */
+export type VariantState = 'active' | 'inactive' | 'pending' | 'conflict';
+
 export interface MapperStatement {
   key: string;
+  /** 변형 고유 ID. 변형이 하나뿐이면 key 와 같다(기존 단위 ID 호환). 예: ns.find@oracle, web:ns.find, ns.find#2 */
+  uid: string;
+  /** MyBatis databaseId 속성 (없으면 공통 변형) */
+  databaseId?: string;
+  /** 빌드 파일(pom.xml·build.gradle·build.xml) 기준 모듈 경로. 루트 단일 모듈이면 빈 문자열 */
+  module: string;
+  /** 완전히 같은 선언이 발견된 모든 위치 (첫 항목이 대표 file/line) */
+  sources: SourceLoc[];
+  /** 속성·본문·동적 태그·참조를 포함한 구조 해시 (리터럴 내부 공백은 보존) */
+  structureHash: string;
+  variant: VariantState;
+  /** variant 판정 사유 */
+  variantReason: string;
   namespace: string;
   id: string;
   kind: StatementKind;
@@ -143,6 +162,8 @@ export interface JavaField {
   type: string;
   line: number;
   annotations: JavaAnnotation[];
+  /** @Qualifier("x") / @Resource(name="x") 로 지정한 Bean 이름 */
+  qualifier?: string;
 }
 
 export interface JavaCall {
@@ -150,6 +171,8 @@ export interface JavaCall {
   target: string;
   method: string;
   line: number;
+  /** 최상위 인자 식 (문자열은 __S{n}__ 마스킹 상태) */
+  args: string[];
 }
 
 export interface JavaSqlCall {
@@ -175,6 +198,11 @@ export interface JavaMethod {
   endLine: number;
   returnType: string;
   params: string;
+  /** 제네릭을 지운 단순 파라미터 타입 (오버로드 구분용) */
+  paramTypes: string[];
+  paramNames: string[];
+  /** name(Type1,Type2) */
+  signature: string;
   annotations: JavaAnnotation[];
   hasBody: boolean;
   mapping?: { urls: string[]; httpMethods: string[] };
@@ -200,6 +228,22 @@ export interface JavaClass {
   methods: JavaMethod[];
   stringConstants: Record<string, string>;
   line: number;
+  /** import 선언 (FQCN) */
+  imports: string[];
+  /** @Service("x") 등 스테레오타입에 명시한 Bean 이름 */
+  beanName?: string;
+  /** 빌드 파일 기준 모듈 경로 */
+  module: string;
+}
+
+/** 호출 간선 신뢰도. 미해결·모호·깊이 제한은 "호출 없음"이 아니다. */
+export type EdgeState = 'exact' | 'ambiguous' | 'unresolved' | 'truncated';
+
+export interface EdgeCandidate {
+  label: string;
+  file?: string;
+  line?: number;
+  reason: string;
 }
 
 export type ChainLayer = 'controller' | 'service' | 'dao' | 'mapper' | 'sql';
@@ -216,6 +260,12 @@ export interface ChainNode {
   endLine?: number;
   resolved: boolean;
   note?: string;
+  /** 부모 → 이 노드 간선 상태 (루트는 exact) */
+  edge?: EdgeState;
+  /** 모호한 간선의 후보와 근거 */
+  candidates?: EdgeCandidate[];
+  /** 메서드 시그니처 name(Type,...) */
+  signature?: string;
   children: ChainNode[];
 }
 
@@ -265,6 +315,20 @@ export interface SkippedFile {
   reason: string;
 }
 
+export interface StatementViewSummary {
+  /** 물리 선언 수 (사본 포함) */
+  declarations: number;
+  /** 논리 변형 수 */
+  variants: number;
+  /** 선택된 실행 뷰의 SQL 수 */
+  active: number;
+  conflicts: number;
+  pending: number;
+  /** 실행 뷰 선택에 쓴 원본 DB databaseId (null = 미확정) */
+  databaseId: string | null;
+  databaseIdEvidence?: string;
+}
+
 export interface ScanSummary {
   apiCount: number;
   statementCount: number;
@@ -278,6 +342,14 @@ export interface ScanSummary {
 
 export interface ScanResult {
   version: 1;
+  /** 2 = 변형 보존·파일 해시·간선 상태 포함. 없으면 구형(v1) 결과 — 열람만 하고 이관 전 재분석 */
+  schemaVersion?: 2;
+  parserVersion?: string;
+  /** 스캔한 Java·XML 파일의 sha256 (루트 기준 상대 경로) — 요청 직전 원본 변경 검출용 */
+  fileHashes?: Record<string, string>;
+  /** fileHashes 전체의 해시 */
+  manifestHash?: string;
+  statementView?: StatementViewSummary;
   root: string;
   scannedAt: string;
   durationMs: number;
